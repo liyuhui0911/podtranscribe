@@ -1,9 +1,9 @@
 # 播客转写 Skill 设计文档
 
-- **日期：** 2026-07-10（v2，按 review 修订）
+- **日期：** 2026-07-10（v3，按跨平台 + 安装 UX 复核收紧）
 - **状态：** 头脑风暴已确认 -> 待写实现计划
 - **平台：** macOS（主）+ Linux
-- **agent 无关性：** 不绑定 Claude；支持 Claude / Codex / 直接 API / 自定义命令作为可选 runner
+- **agent 无关性：** 不绑定 Claude；核心是 CLI + runner 抽象，任何能跑命令+读写文件的 agent 平台都能用
 
 ## 1. 概述
 
@@ -19,6 +19,7 @@
 - **平台**：macOS（主）+ Linux。调度用 launchd（macOS）/ cron（Linux）。本地转写 macOS 用 mlx-whisper 提速，Linux 用 faster-whisper。
 - **转写 backend**：faster-whisper、mlx-whisper、WhisperX、OpenAI API、阿里云 Paraformer（后两者 + WhisperX 提供说话人分离）。
 - **LLM runner 抽象**（取代"绑定 claude headless"）：见 §4。总结可由 `interactive-agent` / `claude-cli` / `codex-cli` / `openai-api` / `custom-command` 任一 runner 完成；默认不强依赖某一个。
+- **agent 平台无关**：核心是 CLI + runner 抽象 + 纯文件模板/manifest。任何能跑 shell 命令 + 读写文件的 agent（Claude Code / Codex / 国产平台如 Coze/Dify/扣子等）都能用；**加一个平台 = 加一份薄"入口"说明文件，不改代码**（见 §12）。
 - **执行模型（混合）**：
   - 交互式（任一 agent 内）：agent 跑 download + transcribe + prepare-summary，**自己作为 runner 套模板写总结**（无需外部进程、无需额外 API key）。
   - 后台/订阅：`check` 脚本做 检测 + 下载 + 转写 + prepare-summary（不耗 LLM），若配了 runner 则调 runner 总结；没配则留 `pending`。
@@ -38,9 +39,10 @@ podcast-transcribe/                 # 仓库根 = skill 根
 ├── LICENSE
 ├── pyproject.toml                  # 依赖 + optional extras([faster]/[mlx]/[whisperx]/[api])
 ├── .gitignore                      # 忽略 data_dir、venv、模型缓存、.DS_Store
+├── AGENTS.md                       # Codex 侧入口（Codex 自管，不归 skill 控制）
 ├── CLAUDE.md                       # Claude 侧指引（本仓库已有）
-├── agents/                         # 其它 agent 侧配置，避免 Claude 唯一
-│   └── codex.yaml                  # Codex 侧入口（格式实现时按 Codex 约定确认）
+├── platform/                       # 通用 / 其它 agent 平台入口模板
+│   └── generic-system-prompt.md    # 国产及其它平台（Coze/Dify/扣子等）改编用
 ├── config/
 │   ├── config.example.yaml
 │   └── subscriptions.example.yaml
@@ -126,6 +128,8 @@ podcast-transcribe/                 # 仓库根 = skill 根
 
 **默认不强依赖任一 runner**：后台没配 runner 时，`check` 只产出 `summary_request` + `summary_status=pending`，明确提示"待总结任务在 <path>"，**绝不报假完成**。交互式天然用 `interactive-agent`。
 
+`interactive-agent` runner 对任何宿主 agent 通用（Claude / Codex / 国产 agent 平台）--只要它能跑 shell 命令 + 读写文件，就能驱动 CLI 并自己当 runner 写总结。这正是"跨 agent 平台复用"的关键：核心逻辑在 CLI，agent 只负责按入口说明调命令 + 写总结。
+
 ## 5. 总结流水线
 
 解决长逐字稿超上下文 + 失败可恢复：
@@ -140,7 +144,7 @@ podcast-transcribe/                 # 仓库根 = skill 根
 
 ### 流程 1 · 按需
 
-**交互式（agent 内）**：用户给链接 -> agent 读 SKILL.md -> `download` -> `transcribe` -> `prepare-summary` -> agent 自己当 runner 套模板写 `summary.md` -> 记 manifest。
+**交互式（agent 内）**：用户给链接 -> agent 读入口说明 -> `download` -> `transcribe` -> `prepare-summary` -> agent 自己当 runner 套模板写 `summary.md` -> 记 manifest。
 
 **单条脱离 agent**：`process <url>` -> download + transcribe + prepare-summary +（配了 runner）summarize；没配 runner 则停在 pending 并提示。
 
@@ -198,10 +202,13 @@ podcast-transcribe/                 # 仓库根 = skill 根
 
 - 接口：`transcribe(audio_path, opts) -> transcript (+ segments/diarization)`
 - 5 个 backend：faster-whisper（默认本地）、mlx-whisper（macOS）、WhisperX（分离，需 HF token for pyannote）、OpenAI API、阿里云 Paraformer（中文最佳）
-- **`pyproject.toml` extras**（不一次装全）：
-  - 默认 core：CLI + rss/apple + base + manifest + scheduler 模板
-  - `[faster]` / `[mlx]` / `[whisperx]` / `[api]`（api 含 openai+阿里云 client）
-- `install [--extra X]...`：在 `cache_dir/venv`（默认 `~/.cache/podtranscribe/venv`，**不进 skill 仓库**）建 venv、装 core + 选定 extras、模型下到可配 `model_cache_dir`（默认 `~/.cache/...`）、每个 backend 跑 smoke test
+- **`pyproject.toml` extras**（不一次装全）：默认 core（CLI + rss/apple + base + manifest + scheduler 模板）；`[faster]` / `[mlx]` / `[whisperx]` / `[api]`（api 含 openai+阿里云 client）
+- **安装 UX（硬约束：不让用户一次性装多个本地转写工具）**：`install` 交互式让用户在高层次选 **(A) API 方案 / (B) 本地方案 / (C) 两者都要**：
+  - 选 API：引导配 OpenAI 或 阿里云 key
+  - 选本地：**按平台只装一个本地引擎**（macOS->mlx-whisper，Linux->faster-whisper）作默认；WhisperX 仅在用户明确要"说话人分离"时才装（更重，需 HF token）。**绝不默认装多个本地引擎**
+  - 选两者：API key + 一个本地引擎
+  - extras 仍保留给进阶用户后续追加引擎，但引导式安装只指向单一本地引擎
+- venv 在 `cache_dir`（默认 `~/.cache/podtranscribe/venv`，**不进 skill 仓库**）；模型下到可配 `model_cache_dir`（默认 `~/.cache/...`）；每个装了的 backend 跑 smoke test
 - **API backend 缺 key -> 明确报错指向 config，不自动降级成别的结果**
 
 ### 9c. 总结系统
@@ -244,11 +251,16 @@ podcast-transcribe/                 # 仓库根 = skill 根
 
 ## 12. 仓库文件与开源
 
-- `README.md`：安装（Claude / Codex 两种入口）、使用、配置、测试说明
+- `README.md`：安装、使用、配置、测试说明
 - `LICENSE`、`pyproject.toml`、`.gitignore`（忽略 data_dir / venv / 模型缓存 / .DS_Store）
-- `SKILL.md`：**保持薄**，只放 frontmatter + agent 执行流程；frontmatter `name` + `description`（description 写清触发场景，如"用户给播客链接要逐字稿/总结，或要订阅播客自动处理"）
-- `CLAUDE.md`（Claude 侧）+ `agents/codex.yaml`（Codex 侧）-> 不写死 Claude 为唯一安装方式
-- Codex 侧配置格式实现时按 Codex 约定确认
+- **平台入口（agent 无关的关键）**：agent 无关核心 = CLI + runner 抽象 + 纯文件模板/manifest。任何能 (a) 跑 shell 命令 (b) 读写文件的 agent 平台都能用。每个平台只需一份**薄"入口"说明**告诉该 agent 怎么驱动 CLI + 自己当 `interactive-agent` runner。仓库内带：
+  - `SKILL.md`（Claude Code 入口，frontmatter `name`/`description` + 执行流程，保持薄；description 写清触发场景，如"用户给播客链接要逐字稿/总结，或要订阅播客自动处理"）
+  - `AGENTS.md`（Codex 入口，Codex 自管）
+  - `platform/generic-system-prompt.md`（通用入口模板，给国产/其它平台如 Coze/Dify/扣子等粘贴改编）
+  - 加一个新平台 = 加一份入口文件，**不改代码**
+- `CLAUDE.md`（Claude 侧详细指引，本仓库已有）
+- runner `custom-command` 覆盖"只想调外部 LLM、不让宿主当 runner"的平台
+- Codex/其它平台入口格式实现时按各平台约定确认
 
 ## 13. 风险与待办
 
@@ -256,7 +268,7 @@ podcast-transcribe/                 # 仓库根 = skill 根
 - 长逐字稿上下文超限 -> map-reduce 分块（§5）。
 - pyannote 授权（HF token + 条款）用于 WhisperX 分离，installer 引导。
 - 本地模型磁盘占用（whisper large-v3 ~3GB），installer 提示大小 + 可配缓存路径。
-- Codex agent 配置格式待确认。
+- Codex/其它平台 agent 配置格式待确认。
 
 ## 14. v1 不做（out of scope）
 

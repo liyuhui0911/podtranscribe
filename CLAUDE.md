@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **PodTranscribe** 是一个 **agent 无关** 的 skill：给定播客链接（小宇宙 / Apple Podcasts），下载音频 -> 生成逐字稿（本地 + API 多种方案）-> 按类别用模板总结。还支持订阅某播客、定时自动处理新单集。
 
-仓库根目录**就是** skill 根目录。skill 由 `SKILL.md`（薄指引）+ Python 脚本组成；运行时数据、venv、模型缓存都在仓库外（见下文）。**不绑定 Claude**：总结由可配置的 LLM runner 完成，Claude / Codex / 直接 API / 自定义命令都只是可选 runner。
+仓库根目录**就是** skill 根目录。skill 由 `SKILL.md`（薄指引）+ Python 脚本组成；运行时数据、venv、模型缓存都在仓库外（见下文）。**不绑定 Claude**：总结由可配置的 LLM runner 完成，Claude / Codex / 直接 API / 自定义命令都只是可选 runner。任何能跑 shell 命令 + 读写文件的 agent 平台（含国产平台如 Coze/Dify/扣子）都能用；每个平台一份薄入口文件（`SKILL.md` / `AGENTS.md` / `platform/generic-system-prompt.md`），加平台不改代码。
 
 **状态：实现前。** 权威设计见 [docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)（v2）--动手实现前先读它。目前还没有 build/lint/test 工具。
 
@@ -46,7 +46,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 入口 `scripts/podtranscribe.py`（子命令）：`process`、`download`、`transcribe`、`prepare-summary`、`summarize`、`subscribe add|list|remove`、`check`、`install [--extra X]`、`install-scheduler`。完整表见 spec §3。
 
-`install` 用 `pyproject.toml` extras 拆分：默认只装 core，backend 走 `[faster]`/`[mlx]`/`[whisperx]`/`[api]` extras 按需装；venv 在 `cache_dir` 不进仓库；模型下到可配 `model_cache_dir`；每个 backend 跑 smoke test。API backend 缺 key -> 明确报错，**不静默降级**。
+`install` 用 `pyproject.toml` extras 拆分，默认只装 core。安装时让用户选 **API / 本地 / 两者**，本地**按平台只装一个引擎**（macOS->mlx-whisper，Linux->faster-whisper），不批量装；WhisperX 仅在要说话人分离时才装。venv 在 `cache_dir` 不进仓库；模型下到可配 `model_cache_dir`；每个装了的 backend 跑 smoke test。API backend 缺 key -> 明确报错，**不静默降级**。
 
 ## 关键约定/不变式
 
