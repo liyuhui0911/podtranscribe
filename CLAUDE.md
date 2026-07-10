@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 仓库根目录**就是** skill 根目录。skill 由 `SKILL.md`（薄指引）+ Python 脚本组成；运行时数据、venv、模型缓存都在仓库外（见下文）。**不绑定 Claude**：总结由可配置的 LLM runner 完成，Claude / Codex / 直接 API / 自定义命令都只是可选 runner。任何能跑 shell 命令 + 读写文件的 agent 平台（含国产平台如 Coze/Dify/扣子）都能用；每个平台一份薄入口文件（`SKILL.md` / `AGENTS.md` / `agents/openai.yaml` / `platform/generic-system-prompt.md`），加平台不改代码。
 
-**状态：实现前（Plan 1 待执行）。** 权威设计见 [spec v4](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)；实现计划见 [Plan 1](docs/superpowers/plans/2026-07-10-podtranscribe-mvp-pipeline.md)。构建/测试命令见下文「构建与测试」。
+**状态：Plan 1（MVP）已实现。** RSS/Apple 下载 + faster-whisper 转写 + interactive-agent 总结（含 `complete-summary`），66 测试过、真实端到端冒烟通过。Plan 2-4（订阅调度 / 分块+多 backend / 小宇宙+runners+打包）未做。权威设计见 [spec v4](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)；实现计划见 [Plan 1](docs/superpowers/plans/2026-07-10-podtranscribe-mvp-pipeline.md)。构建/测试见下文。
 
 ## 通用编码规则
 
@@ -50,12 +50,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 构建与测试
 
-> Plan 1 实现后可用；当前仓库尚无代码（仅 spec + plan）。
-
 - 开发安装：`pip install -e ".[dev]"`（核心 + 测试依赖；真实转写加 `,faster`）
-- 跑全部单测：`pytest -v`（无网络）
+- 跑全部单测：`pytest -v`（无网络，66 passed + 1 skipped）
 - 跑单个测试：`pytest tests/path/test_x.py::test_name -v`
 - 含真实 RSS 集成测试：`RUN_INTEGRATION=1 pytest -v`
+
+> 本机注意：项目在 `~/Documents`（iCloud 同步），venv 必须放 iCloud 外（如 `~/.cache/podtranscribe/venv`），否则 iCloud 给 venv 文件设 `UF_HIDDEN` 会弄坏 editable 安装的 `.pth`。命令用 `~/.cache/podtranscribe/venv/bin/python -m pytest`。
 
 ## 关键约定/不变式
 
