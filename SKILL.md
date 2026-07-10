@@ -6,7 +6,7 @@ description: 当用户给一个播客链接（RSS / Apple Podcasts）要逐字�
 # PodTranscribe（MVP）
 
 ## 自检（首次使用）
-1. 跑 `podtranscribe --help`。若报 "command not found"：在仓库根目录建 venv 并 `pip install -e ".[faster]"`。
+1. 跑 `podtranscribe --help`。若报 "command not found"：建 venv 并 `pip install -e ".[faster]"`（若项目在 iCloud 同步目录，venv 须放 iCloud 外，如 `~/.cache/podtranscribe/venv`）。
 2. 检查 config（默认 `~/Podcasts/config.yaml`）。不存在则从 `config/config.example.yaml` 复制一份再改。
 
 ## 工作流

@@ -8,6 +8,8 @@ SOURCES = [AppleSource, RSSSource]
 
 
 def get_source(url: str) -> SourceAdapter:
+    if "xiaoyuzhou.fm" in url or "xiaoyuzhou" in url:
+        raise ValueError("小宇宙暂不支持（v1），请用公开 RSS/Apple 链接；完整支持在 Plan 4")
     for cls in SOURCES:
         if cls.detect(url):
             return cls(url)

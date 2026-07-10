@@ -215,3 +215,17 @@ def test_process_no_refetch_uses_processed(tmp_path, monkeypatch):
         rc = cli.run(["process", str(FEED), "--config", str(cfg)])
     assert rc == 0
     assert calls["list_episodes"] == 1  # 只拉一次 feed（_do_download 里），cmd_process 不再拉
+
+
+def test_transcribe_rejects_unsupported_backend(tmp_path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"data_dir: {tmp_path / 'data'}\ndefault_backend: mlx\nwhisper_model_size: small\nrunner: interactive-agent\n", encoding="utf-8")
+    (tmp_path / "data" / "p" / "e").mkdir(parents=True)
+    rc = cli.run(["transcribe", str(tmp_path / "data" / "p" / "e"), "--config", str(cfg)])
+    assert rc == 1
+
+
+def test_xiaoyuzhou_unsupported(tmp_path):
+    cfg = _config_file(tmp_path)
+    rc = cli.run(["download", "https://www.xiaoyuzhou.fm/podcast/abc", "--config", str(cfg)])
+    assert rc == 1  # 小宇宙 graceful unsupported -> ValueError -> run() catch -> rc=1

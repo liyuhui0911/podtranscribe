@@ -95,6 +95,9 @@ def cmd_download(args, cfg: Config) -> int:
 
 
 def cmd_transcribe(args, cfg: Config) -> int:
+    if cfg.default_backend != "faster-whisper":
+        print(f"backend '{cfg.default_backend}' 暂不支持（v1 只支持 faster-whisper；完整 backend registry 在 Plan 3）")
+        return 1
     ep_dir = Path(args.episode_dir)
     emeta = utils.read_episode_meta(ep_dir)
     audio = next((f for f in ep_dir.iterdir() if f.name.startswith("audio")), None)
@@ -201,7 +204,11 @@ def run(argv=None) -> int:
     cfg_path = Path(args.config) if args.config else Path("~/Podcasts/config.yaml").expanduser()
     cfg = load_config(cfg_path)
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
-    return args.func(args, cfg)
+    try:
+        return args.func(args, cfg)
+    except ValueError as e:
+        print(f"error: {e}")
+        return 1
 
 
 def main():
