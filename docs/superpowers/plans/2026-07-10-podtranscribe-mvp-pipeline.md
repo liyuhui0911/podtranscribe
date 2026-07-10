@@ -1,4 +1,4 @@
-# PodTranscribe MVP 流水线实现计划（4 个计划中的 Plan 1，v2）
+# PodTranscribe MVP 流水线实现计划（4 个计划中的 Plan 1，v3）
 
 > **给执行 agent：** 必需子技能：用 superpowers:subagent-driven-development（推荐）或 superpowers:executing-plans 按任务逐条实现本计划。步骤用复选框（`- [ ]`）语法跟踪。
 
@@ -12,6 +12,8 @@
 
 **v2 相对 v1 的改动（Codex review）：** 默认只处理最新一集（`--latest`/`--limit N`/`--all`）；`--config` 改用 parent parser 挂到每个子命令；下载写 `episode.json`、各阶段更新 manifest；manifest helper 内部加锁；模板移入包内 + `importlib.resources`；加极薄 `SKILL.md` 草案；faster-whisper 默认 `small` 且从 config 读；classify 无命中用 `general` 兜底；RSS fixture 的 XML 注释放到代码块外。
 
+**v3 相对 v2 的改动（Codex review 第二轮）：** 加 `complete-summary` 命令（agent 写完 summary.md 后标记 succeeded）；episode slug 拼日期+guid hash 防撞名；`cmd_process` 检查各步 rc 失败即停；RSS 按 `published_parsed` 降序排；`--limit` 校验正整数；faster-whisper 类默认改 `small`；SKILL.md 删薄并把触发条件放 frontmatter。
+
 ---
 
 ## 文件结构
@@ -24,7 +26,7 @@ podtranscribe/
 │   └── config.example.yaml             # 配置模板（含 whisper_model_size）
 ├── src/podtranscribe/
 │   ├── __init__.py
-│   ├── cli.py                          # argparse 入口：download/transcribe/prepare-summary/summarize/process
+│   ├── cli.py                          # argparse 入口：download/transcribe/prepare-summary/summarize/process/complete-summary
 │   ├── config.py                       # 加载配置、默认值、data_dir/cache_dir、whisper_model_size
 │   ├── paths.py                        # slugify、episode_dir
 │   ├── manifest.py                     # 版本化 schema、原子写、文件锁、阶段状态（helper 内部加锁）
@@ -164,7 +166,8 @@ git commit -m "chore: scaffold podtranscribe package"
 ```python
 # tests/test_paths.py
 from pathlib import Path
-from podtranscribe.paths import slugify, episode_dir
+from types import SimpleNamespace
+from podtranscribe.paths import slugify, episode_dir, episode_slug
 
 def test_slugify_lowercases_and_joins_with_dash():
     assert slugify("Hello World") == "hello-world"
@@ -181,6 +184,22 @@ def test_slugify_empty_returns_untitled():
 def test_episode_dir_joins_podcast_and_episode(tmp_path):
     d = episode_dir(tmp_path, "pod-slug", "ep-slug")
     assert d == Path(tmp_path) / "pod-slug" / "ep-slug"
+
+def _ep(guid, title, date):
+    return SimpleNamespace(guid=guid, title=title, published_at=date)
+
+def test_episode_slug_includes_date_title_hash():
+    slug = episode_slug(_ep("ep-001", "第1期：钱", "Mon, 01 Jan 2026 00:00:00 GMT"))
+    assert slug.startswith("2026-01-01-")
+    assert "第1期钱" in slug
+
+def test_episode_slug_differs_by_guid():
+    a = episode_slug(_ep("g1", "同题", "Mon, 01 Jan 2026 00:00:00 GMT"))
+    b = episode_slug(_ep("g2", "同题", "Mon, 01 Jan 2026 00:00:00 GMT"))
+    assert a != b  # 不同 guid -> 不同 slug，防撞名
+
+def test_episode_slug_no_date_uses_nodate():
+    assert episode_slug(_ep("g", "t", "")).startswith("nodate-")
 ```
 
 - [ ] **步骤 2：运行测试确认失败**
@@ -195,6 +214,8 @@ pytest tests/test_paths.py -v
 ```python
 # src/podtranscribe/paths.py
 import re
+import hashlib
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 
@@ -207,6 +228,27 @@ def slugify(text: str) -> str:
 
 def episode_dir(data_dir, podcast_slug: str, episode_slug: str) -> Path:
     return Path(data_dir) / podcast_slug / episode_slug
+
+
+def _date_prefix(published_at: str) -> str:
+    if not published_at:
+        return "nodate"
+    try:
+        return parsedate_to_datetime(published_at).strftime("%Y-%m-%d")
+    except Exception:
+        return "nodate"
+
+
+def _guid_hash(guid: str) -> str:
+    return hashlib.md5(guid.encode("utf-8")).hexdigest()[:6]
+
+
+def episode_slug(episode) -> str:
+    """单集目录 slug：日期-标题-guid短hash，避免同名单集撞名覆盖。"""
+    date = _date_prefix(getattr(episode, "published_at", ""))
+    title = slugify(getattr(episode, "title", "untitled"))
+    gh = _guid_hash(getattr(episode, "guid", ""))
+    return f"{date}-{title}-{gh}"
 ```
 
 - [ ] **步骤 4：运行测试确认通过**
@@ -214,7 +256,7 @@ def episode_dir(data_dir, podcast_slug: str, episode_slug: str) -> Path:
 ```bash
 pytest tests/test_paths.py -v
 ```
-预期：PASS（5 个测试）
+预期：PASS（8 个测试）
 
 - [ ] **步骤 5：提交**
 
@@ -651,6 +693,30 @@ git commit -m "feat: add Episode dataclass and SourceAdapter interface"
 </rss>
 ```
 
+再写一个多集 fixture（文件 `tests/fixtures/sample_feed_multi.xml`，文档顺序旧在前，用于验证按日期降序）：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>测试排序</title>
+    <link>https://example.com/podcast</link>
+    <item>
+      <guid>old-ep</guid>
+      <title>旧一期</title>
+      <pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate>
+      <enclosure url="https://example.com/old.mp3" length="1000" type="audio/mpeg"/>
+    </item>
+    <item>
+      <guid>new-ep</guid>
+      <title>新一期</title>
+      <pubDate>Fri, 01 Jan 2026 00:00:00 GMT</pubDate>
+      <enclosure url="https://example.com/new.mp3" length="1000" type="audio/mpeg"/>
+    </item>
+  </channel>
+</rss>
+```
+
 - [ ] **步骤 2：写失败测试**
 
 ```python
@@ -660,6 +726,7 @@ from unittest.mock import patch, MagicMock
 from podtranscribe.sources.rss import RSSSource
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "sample_feed.xml"
+MULTI_FIXTURE = Path(__file__).parent.parent / "fixtures" / "sample_feed_multi.xml"
 
 def test_list_episodes_parses_feed():
     src = RSSSource(str(FIXTURE))
@@ -669,6 +736,11 @@ def test_list_episodes_parses_feed():
     assert eps[0].title == "第1期：钱"
     assert eps[0].enclosure_url == "https://example.com/ep1.mp3"
     assert eps[0].podcast_title == "大方谈钱"
+
+def test_list_episodes_sorted_newest_first():
+    src = RSSSource(str(MULTI_FIXTURE))
+    eps = src.list_episodes()
+    assert [e.guid for e in eps] == ["new-ep", "old-ep"]  # 新的在前
 
 def test_fetch_podcast_meta():
     src = RSSSource(str(FIXTURE))
@@ -699,10 +771,20 @@ pytest tests/sources/test_rss.py -v
 
 ```python
 # src/podtranscribe/sources/rss.py
+import calendar
 import feedparser
 import requests
 from pathlib import Path
 from .base import Episode, SourceAdapter
+
+
+def _entry_sort_key(e) -> float:
+    """按发布时间降序排的 key；无日期返回 0（排末尾）。"""
+    pt = e.get("published_parsed") or e.get("updated_parsed")
+    try:
+        return calendar.timegm(pt) if pt else 0
+    except Exception:
+        return 0
 
 
 class RSSSource(SourceAdapter):
@@ -726,7 +808,7 @@ class RSSSource(SourceAdapter):
         feed = self._parse()
         title = feed.feed.get("title", "Untitled")
         eps = []
-        for e in feed.entries:
+        for e in sorted(feed.entries, key=_entry_sort_key, reverse=True):
             enc = next((l for l in e.get("enclosures", []) if l.get("href")), None)
             if not enc:
                 continue
@@ -757,12 +839,12 @@ class RSSSource(SourceAdapter):
 ```bash
 pytest tests/sources/test_rss.py -v
 ```
-预期：PASS（3 个测试）
+预期：PASS（4 个测试）
 
 - [ ] **步骤 6：提交**
 
 ```bash
-git add tests/fixtures/sample_feed.xml src/podtranscribe/sources/rss.py tests/sources/test_rss.py
+git add tests/fixtures/sample_feed.xml tests/fixtures/sample_feed_multi.xml src/podtranscribe/sources/rss.py tests/sources/test_rss.py
 git commit -m "feat: add RSS source adapter"
 ```
 
@@ -1075,7 +1157,7 @@ from .base import Transcript, Transcriber
 class FasterWhisperTranscriber(Transcriber):
     name = "faster-whisper"
 
-    def __init__(self, model_size: str = "large-v3", device: str = "auto", compute_type: str = "default"):
+    def __init__(self, model_size: str = "small", device: str = "auto", compute_type: str = "default"):
         self.model_size = model_size
         self.device = device
         self.compute_type = compute_type
@@ -1098,7 +1180,7 @@ class FasterWhisperTranscriber(Transcriber):
         return Transcript(text=" ".join(parts).strip(), segments=segs)
 ```
 
-> 说明：构造默认 `large-v3` 只是兜底；CLI 实际从 config 读 `whisper_model_size`（默认 `small`）传入，MVP 不会下大模型。
+> 说明：类默认 `small`（MVP 冒烟便宜）；真实高质量可在 config 里设 `whisper_model_size: large-v3`。
 
 - [ ] **步骤 4：运行测试确认通过**
 
@@ -1635,6 +1717,45 @@ def test_process_command_runs_pipeline_and_records_stages(tmp_path, monkeypatch)
     assert ep["stages"]["download"]["status"] == "succeeded"
     assert ep["stages"]["transcribe"]["status"] == "succeeded"
     assert ep["stages"]["summary"]["status"] == "pending"
+
+
+def test_complete_summary_marks_succeeded(tmp_path):
+    cfg = _config_file(tmp_path)
+    ep_dir = tmp_path / "data" / "p" / "e"; ep_dir.mkdir(parents=True)
+    (ep_dir / "summary.md").write_text("总结内容", encoding="utf-8")
+    (ep_dir / "episode.json").write_text(json.dumps({"manifest_key": "rss:p:e"}), encoding="utf-8")
+    rc = cli.run(["complete-summary", str(ep_dir), "--config", str(cfg)])
+    assert rc == 0
+    ep = manifest.get_episode(tmp_path / "data" / "manifest.json", "rss:p:e")
+    assert ep["stages"]["summary"]["status"] == "succeeded"
+
+
+def test_complete_summary_without_summary_md_returns_1(tmp_path):
+    cfg = _config_file(tmp_path)
+    ep_dir = tmp_path / "data" / "p" / "e"; ep_dir.mkdir(parents=True)
+    (ep_dir / "episode.json").write_text(json.dumps({"manifest_key": "rss:p:e"}), encoding="utf-8")
+    rc = cli.run(["complete-summary", str(ep_dir), "--config", str(cfg)])
+    assert rc == 1
+
+
+def test_process_stops_on_download_failure(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    monkeypatch.setattr(cli, "cmd_download", lambda args, cfg: 1)
+    transcribed = []
+    monkeypatch.setattr(cli, "cmd_transcribe", lambda args, cfg: transcribed.append(1) or 0)
+    rc = cli.run(["process", str(FEED), "--config", str(cfg)])
+    assert rc != 0
+    assert transcribed == []  # 下载失败后不再转写
+
+
+def test_positive_int_validates():
+    import argparse, pytest
+    from podtranscribe.cli import _positive_int
+    assert _positive_int("3") == 3
+    with pytest.raises(argparse.ArgumentTypeError):
+        _positive_int("0")
+    with pytest.raises(argparse.ArgumentTypeError):
+        _positive_int("-2")
 ```
 
 - [ ] **步骤 2：运行测试确认失败**
@@ -1653,7 +1774,7 @@ import sys
 from pathlib import Path
 
 from .config import load_config, Config
-from .paths import slugify, episode_dir
+from .paths import slugify, episode_dir, episode_slug
 from . import manifest
 from . import utils
 from .sources import get_source
@@ -1670,7 +1791,7 @@ def _audio_ext(url: str) -> str:
 
 
 def _episode_dir_for(cfg: Config, episode) -> Path:
-    return episode_dir(cfg.data_dir, slugify(episode.podcast_title), slugify(episode.title))
+    return episode_dir(cfg.data_dir, slugify(episode.podcast_title), episode_slug(episode))
 
 
 def _manifest_path(cfg: Config) -> Path:
@@ -1678,7 +1799,7 @@ def _manifest_path(cfg: Config) -> Path:
 
 
 def _select_episodes(episodes, args) -> list:
-    # 默认/--latest：最新一集（假设 feed 按新到旧排序）
+    # 默认/--latest：最新一集（list_episodes 已按发布时间降序排）
     if getattr(args, "all", False):
         return episodes
     if getattr(args, "limit", None):
@@ -1686,10 +1807,17 @@ def _select_episodes(episodes, args) -> list:
     return episodes[:1]
 
 
+def _positive_int(v) -> int:
+    iv = int(v)
+    if iv < 1:
+        raise argparse.ArgumentTypeError(f"{v} must be >= 1")
+    return iv
+
+
 def _add_selection_flags(sub):
     grp = sub.add_mutually_exclusive_group()
     grp.add_argument("--latest", action="store_true", help="只处理最新一集（默认）")
-    grp.add_argument("--limit", type=int, help="处理最近 N 集")
+    grp.add_argument("--limit", type=_positive_int, help="处理最近 N 集（N>=1）")
     grp.add_argument("--all", action="store_true", help="处理全部单集")
 
 
@@ -1757,17 +1885,36 @@ def cmd_summarize(args, cfg: Config) -> int:
     return 0
 
 
+def cmd_complete_summary(args, cfg: Config) -> int:
+    ep_dir = Path(args.episode_dir)
+    summary_md = ep_dir / "summary.md"
+    if not summary_md.exists():
+        print(f"No summary.md at {summary_md}; write it first."); return 1
+    emeta = utils.read_episode_meta(ep_dir)
+    manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "summary", "succeeded")
+    print(f"summary marked succeeded: {summary_md}")
+    return 0
+
+
 def cmd_process(args, cfg: Config) -> int:
-    cmd_download(args, cfg)
+    rc = cmd_download(args, cfg)
+    if rc != 0:
+        return rc
     src = get_source(args.url)
     episodes = _select_episodes(src.list_episodes(), args)
     for ep in episodes:
         d = _episode_dir_for(cfg, ep)
         args.episode_dir = str(d)
         if not (d / "transcript.md").exists():
-            cmd_transcribe(args, cfg)
-        cmd_prepare_summary(args, cfg)
-        cmd_summarize(args, cfg)
+            rc = cmd_transcribe(args, cfg)
+            if rc != 0:
+                return rc
+        rc = cmd_prepare_summary(args, cfg)
+        if rc != 0:
+            return rc
+        rc = cmd_summarize(args, cfg)
+        if rc != 0:
+            return rc
     return 0
 
 
@@ -1783,6 +1930,7 @@ def build_parser() -> argparse.ArgumentParser:
     t = sub.add_parser("transcribe", parents=[parent]); t.add_argument("episode_dir"); t.set_defaults(func=cmd_transcribe)
     ps = sub.add_parser("prepare-summary", parents=[parent]); ps.add_argument("episode_dir"); ps.add_argument("--category", default=None); ps.set_defaults(func=cmd_prepare_summary)
     s = sub.add_parser("summarize", parents=[parent]); s.add_argument("episode_dir"); s.set_defaults(func=cmd_summarize)
+    cs = sub.add_parser("complete-summary", parents=[parent]); cs.add_argument("episode_dir"); cs.set_defaults(func=cmd_complete_summary)
     pr = sub.add_parser("process", parents=[parent]); pr.add_argument("url"); _add_selection_flags(pr); pr.set_defaults(func=cmd_process)
     return p
 
@@ -1805,7 +1953,7 @@ def main():
 ```bash
 pytest tests/test_cli.py -v
 ```
-预期：PASS（5 个测试）
+预期：PASS（9 个测试）
 
 - [ ] **步骤 5：手动冒烟测试 CLI**
 
@@ -1898,7 +2046,7 @@ pip install -e ".[faster]"
 
 ```bash
 # 完整按需流水线（默认只处理最新一集）。
-# 用 interactive-agent runner 时，总结留为 pending，由宿主 agent 来写。
+# 用 interactive-agent runner 时，总结留为 pending，由宿主 agent 来写；写完 summary.md 后跑 complete-summary 标记完成。
 podtranscribe process <rss-或-apple-url> --config config/config.example.yaml
 
 # 选集：默认最新一集；--limit N 最近 N 集；--all 全部
@@ -1910,6 +2058,7 @@ podtranscribe download <url> --all --config <cfg>
 podtranscribe transcribe <episode-dir> --config <cfg>
 podtranscribe prepare-summary <episode-dir> --category <slug> --config <cfg>
 podtranscribe summarize <episode-dir> --config <cfg>
+podtranscribe complete-summary <episode-dir> --config <cfg>   # agent 写完 summary.md 后标记 succeeded
 ```
 
 ## 测试
@@ -1964,19 +2113,16 @@ git commit -m "docs: add README stub and conftest"
 ```markdown
 ---
 name: podtranscribe
-description: 当用户给一个播客链接（RSS / Apple Podcasts）要逐字稿或总结，或想跑转写流水线时使用。本 skill 提供 CLI 做下载+转写+生成总结请求包；最终总结由你（agent）读完 summary_request.md 后自己写。
+description: 当用户给一个播客链接（RSS / Apple Podcasts）要逐字稿或总结，或想跑转写流水线时使用。本 skill 提供 CLI 做下载+转写+生成总结请求包；最终总结由当前 agent 读完 summary_request.md 后自己写，再用 complete-summary 标记完成。
 ---
 
 # PodTranscribe（MVP）
 
-## 何时用
-- 用户给 RSS/Apple 播客链接，要逐字稿或总结。
-- 用户想跑按需流水线（订阅/自动监测在 Plan 2，暂不可用）。
-
 ## 工作流
 1. 跑 `podtranscribe process <url> --config <cfg>`：下载最新一集 + 转写 + 生成 `summary_request.md`（总结留 pending）。
 2. 读 `<episode_dir>/summary_request.md`，按里面的模板和字数要求，写 `<episode_dir>/summary.md`。
-3. MVP 不在 CLI 里自动出总结--那是你的活。
+3. 跑 `podtranscribe complete-summary <episode_dir> --config <cfg>`，把 manifest 的 summary 阶段标记为 succeeded。
+4. 总结由当前 agent 完成；MVP 不在 CLI 里自动出总结。
 
 ## 命令
 - `podtranscribe process <url> [--latest|--limit N|--all] [--config <cfg>]`
@@ -1984,6 +2130,7 @@ description: 当用户给一个播客链接（RSS / Apple Podcasts）要逐字�
 - `podtranscribe transcribe <episode_dir> [--config <cfg>]`
 - `podtranscribe prepare-summary <episode_dir> [--category <slug>] [--config <cfg>]`
 - `podtranscribe summarize <episode_dir> [--config <cfg>]`
+- `podtranscribe complete-summary <episode_dir> [--config <cfg>]`
 
 ## 类别
 见 `src/podtranscribe/templates/_meta.yaml`：investment-finance / novel / general（兜底）。可用 `--category` 指定，否则按关键词自动判类，无命中用 general。
@@ -2009,10 +2156,13 @@ git commit -m "feat: add thin SKILL.md draft (agent entry for pending-summary fl
 - [ ] `--limit N` / `--all` 行为正确
 - [ ] `podtranscribe process <apple-url>` 经 iTunes Lookup 解析后行为一致
 - [ ] `manifest.json` 记录 download=succeeded、transcribe=succeeded、summary=pending
+- [ ] agent 写完 summary.md 后跑 `complete-summary`，manifest summary 变 succeeded
 - [ ] 每个 episode 目录有 `episode.json`（含 manifest_key）
+- [ ] episode 目录名含日期+guid hash，同名单集不撞名
+- [ ] RSS 单集按发布时间降序，`--latest` 取到真正最新一集
 - [ ] manifest 写入用文件锁（`manifest.lock` 存在）
 - [ ] 模板经 `importlib.resources` 读取，正式安装也能找到
 - [ ] 用 interactive-agent runner 时 CLI 不写 `summary.md`（只 pending）
-- [ ] `SKILL.md` 存在，描述了 agent 接 pending 写 summary 的流程
+- [ ] `SKILL.md` 存在，描述了 agent 接 pending 写 summary、再 `complete-summary` 的流程
 
 **Plan 1 不包含（推迟）：** 订阅/调度（Plan 2）、长逐字稿 map-reduce 分块（Plan 3）、mlx/whisperx/openai/aliyun backend + 引导安装器（Plan 3）、小宇宙 adapter + claude-cli/openai-api/custom-command runner + agents/openai.yaml 完整打包（Plan 4）。
