@@ -90,6 +90,8 @@ def test_complete_summary_marks_succeeded(tmp_path):
     ep_dir = tmp_path / "data" / "p" / "e"; ep_dir.mkdir(parents=True)
     (ep_dir / "summary.md").write_text("总结内容", encoding="utf-8")
     (ep_dir / "episode.json").write_text(json.dumps({"manifest_key": "rss:p:e"}), encoding="utf-8")
+    manifest.upsert_episode(tmp_path / "data" / "manifest.json", "rss:p:e", {"title": "EP"})
+    manifest.set_stage(tmp_path / "data" / "manifest.json", "rss:p:e", "summary", "pending")
     rc = cli.run(["complete-summary", str(ep_dir), "--config", str(cfg)])
     assert rc == 0
     ep = manifest.get_episode(tmp_path / "data" / "manifest.json", "rss:p:e")
@@ -106,7 +108,7 @@ def test_complete_summary_without_summary_md_returns_1(tmp_path):
 
 def test_process_stops_on_download_failure(tmp_path, monkeypatch):
     cfg = _config_file(tmp_path)
-    monkeypatch.setattr(cli, "cmd_download", lambda args, cfg: 1)
+    monkeypatch.setattr(cli, "_do_download", lambda args, cfg: (1, []))
     transcribed = []
     monkeypatch.setattr(cli, "cmd_transcribe", lambda args, cfg: transcribed.append(1) or 0)
     rc = cli.run(["process", str(FEED), "--config", str(cfg)])
@@ -145,3 +147,71 @@ def test_process_skips_already_summarized(tmp_path, monkeypatch):
     # manifest summary 仍是 succeeded（没被重置为 pending）
     ep = manifest.get_episode(tmp_path / "data" / "manifest.json", _episode_key())
     assert ep["stages"]["summary"]["status"] == "succeeded"
+
+
+def test_download_failure_sets_failed(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    import requests as _requests
+    def raise_404(*a, **k):
+        raise _requests.exceptions.HTTPError("404 Not Found")
+    with patch("podtranscribe.sources.rss.requests.get", side_effect=raise_404):
+        rc = cli.run(["download", str(FEED), "--config", str(cfg)])
+    assert rc == 1
+    ep = manifest.get_episode(tmp_path / "data" / "manifest.json", _episode_key())
+    assert ep["stages"]["download"]["status"] == "failed"
+    assert "404" in ep["stages"]["download"]["error"]
+
+
+def test_transcribe_failure_sets_failed(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    resp = MagicMock(); resp.iter_content.return_value = [b"audio"]; resp.raise_for_status = MagicMock()
+    with patch("podtranscribe.sources.rss.requests.get", return_value=resp), \
+         patch("podtranscribe.transcribers.faster_whisper.FasterWhisperTranscriber.transcribe", side_effect=RuntimeError("boom")):
+        rc = cli.run(["process", str(FEED), "--config", str(cfg)])
+    assert rc == 1
+    ep = manifest.get_episode(tmp_path / "data" / "manifest.json", _episode_key())
+    assert ep["stages"]["transcribe"]["status"] == "failed"
+    assert "boom" in ep["stages"]["transcribe"]["error"]
+
+
+def test_invalid_category_returns_1(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    resp = MagicMock(); resp.iter_content.return_value = [b"audio"]; resp.raise_for_status = MagicMock()
+    with patch("podtranscribe.sources.rss.requests.get", return_value=resp):
+        cli.run(["download", str(FEED), "--config", str(cfg)])
+    audio = next((tmp_path / "data").rglob("audio.*"))
+    ep_dir = audio.parent
+    (ep_dir / "transcript.md").write_text("聊投资基金和复利", encoding="utf-8")
+    rc = cli.run(["prepare-summary", str(ep_dir), "--category", "nonexistent", "--config", str(cfg)])
+    assert rc == 1
+    ep = manifest.get_episode(tmp_path / "data" / "manifest.json", _episode_key())
+    assert ep["stages"]["summary"]["status"] == "failed"
+
+
+def test_complete_summary_nonexistent_key_returns_1(tmp_path):
+    cfg = _config_file(tmp_path)
+    ep_dir = tmp_path / "data" / "p" / "e"; ep_dir.mkdir(parents=True)
+    (ep_dir / "summary.md").write_text("x", encoding="utf-8")
+    (ep_dir / "episode.json").write_text(json.dumps({"manifest_key": "rss:p:e"}), encoding="utf-8")
+    rc = cli.run(["complete-summary", str(ep_dir), "--config", str(cfg)])
+    assert rc == 1
+    assert manifest.get_episode(tmp_path / "data" / "manifest.json", "rss:p:e") is None  # 没建空壳
+
+
+def test_process_no_refetch_uses_processed(tmp_path, monkeypatch):
+    # 验证 cmd_process 不二次拉 feed：patch list_episodes 返回固定列表，确认只调一次
+    cfg = _config_file(tmp_path)
+    resp = MagicMock(); resp.iter_content.return_value = [b"audio"]; resp.raise_for_status = MagicMock()
+    fake_transcript = MagicMock(); fake_transcript.text = "聊投资基金和复利"; fake_transcript.segments = []
+    calls = {"list_episodes": 0}
+    import podtranscribe.sources.rss as rss_mod
+    orig = rss_mod.RSSSource.list_episodes
+    def counting_list(self):
+        calls["list_episodes"] += 1
+        return orig(self)
+    with patch("podtranscribe.sources.rss.requests.get", return_value=resp), \
+         patch("podtranscribe.transcribers.faster_whisper.FasterWhisperTranscriber.transcribe", return_value=fake_transcript), \
+         patch.object(rss_mod.RSSSource, "list_episodes", counting_list):
+        rc = cli.run(["process", str(FEED), "--config", str(cfg)])
+    assert rc == 0
+    assert calls["list_episodes"] == 1  # 只拉一次 feed（_do_download 里），cmd_process 不再拉

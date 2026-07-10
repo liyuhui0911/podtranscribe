@@ -5,6 +5,10 @@ description: 当用户给一个播客链接（RSS / Apple Podcasts）要逐字�
 
 # PodTranscribe（MVP）
 
+## 自检（首次使用）
+1. 跑 `podtranscribe --help`。若报 "command not found"：在仓库根目录建 venv 并 `pip install -e ".[faster]"`。
+2. 检查 config（默认 `~/Podcasts/config.yaml`）。不存在则从 `config/config.example.yaml` 复制一份再改。
+
 ## 工作流
 1. 跑 `podtranscribe process <url> --config <cfg>`：下载最新一集 + 转写 + 生成 `summary_request.md`（总结留 pending）。
 2. 读 `<episode_dir>/summary_request.md`，按里面的模板和字数要求，写 `<episode_dir>/summary.md`。

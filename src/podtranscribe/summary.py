@@ -3,6 +3,7 @@ from pathlib import Path
 from importlib.resources import files
 import yaml
 from .transcribers.base import Transcript
+from . import utils
 
 _TEMPLATES = files("podtranscribe") / "templates"
 
@@ -29,10 +30,27 @@ def prepare_summary(episode_dir, transcript: Transcript, category: str | None = 
     meta = load_meta()
     if category is None:
         category = classify(transcript.text, meta)
-    cat = next(c for c in meta["categories"] if c["slug"] == category)
+    cat = next((c for c in meta["categories"] if c["slug"] == category), None)
+    if cat is None:
+        available = [c["slug"] for c in meta["categories"]]
+        raise ValueError(f"unknown category '{category}'; available: {available}")
     template = (_TEMPLATES / cat["template_file"]).read_text(encoding="utf-8")
+    # 读 episode.json（可选），把单集元信息写进 prompt，提升总结质量
+    meta_block = ""
+    try:
+        emeta = utils.read_episode_meta(episode_dir)
+        pod = emeta.get("podcast", {})
+        ep = emeta.get("episode", {})
+        meta_block = (
+            f"【播客】{pod.get('title', '')}\n"
+            f"【单集】{ep.get('title', '')}\n"
+            f"【发布日期】{ep.get('published_at', '')}\n\n"
+        )
+    except FileNotFoundError:
+        pass  # 无 episode.json（如直接单测），跳过
     prompt = (
         f"{template}\n\n"
+        f"{meta_block}"
         f"【字数要求】{cat['word_range']}\n"
         f"【类别】{cat['display_name']}\n\n"
         f"【逐字稿】\n{transcript.text}\n"

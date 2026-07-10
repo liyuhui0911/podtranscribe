@@ -29,7 +29,6 @@ def _manifest_path(cfg: Config) -> Path:
 
 
 def _select_episodes(episodes, args) -> list:
-    # 默认/--latest：最新一集（list_episodes 已按发布时间降序排）
     if getattr(args, "all", False):
         return episodes
     if getattr(args, "limit", None):
@@ -51,25 +50,33 @@ def _add_selection_flags(sub):
     grp.add_argument("--all", action="store_true", help="处理全部单集")
 
 
-def cmd_download(args, cfg: Config) -> int:
+def _do_download(args, cfg: Config):
+    """下载选中的单集，写 manifest + episode.json。
+    返回 (rc, processed)，processed 是本次实际处理的 (episode, episode_dir, key) 列表。"""
     src = get_source(args.url)
     meta = src.fetch_podcast_meta()
     episodes = _select_episodes(src.list_episodes(), args)
     if not episodes:
-        print("No episodes found."); return 1
+        print("No episodes found."); return 1, []
     mp = _manifest_path(cfg)
+    processed = []
     for ep in episodes:
         d = _episode_dir_for(cfg, ep)
         d.mkdir(parents=True, exist_ok=True)
         audio = d / ("audio" + _audio_ext(ep.enclosure_url))
-        if not audio.exists():
-            src.download_episode(ep, audio)
         key = manifest.episode_key(src.platform, meta.get("feed_url", ep.podcast_id), ep.guid)
         manifest.upsert_episode(mp, key, {
             "podcast": {"platform": src.platform, "title": ep.podcast_title},
             "episode": {"guid": ep.guid, "title": ep.title, "enclosure_url": ep.enclosure_url,
                         "published_at": ep.published_at},
         })
+        if not audio.exists():
+            try:
+                src.download_episode(ep, audio)
+            except Exception as e:
+                manifest.set_stage(mp, key, "download", "failed", error=str(e))
+                print(f"download failed for {ep.title}: {e}")
+                return 1, processed
         manifest.set_stage(mp, key, "download", "succeeded")
         utils.write_episode_meta(d, {
             "manifest_key": key,
@@ -78,7 +85,13 @@ def cmd_download(args, cfg: Config) -> int:
             "audio": audio.name,
         })
         print(f"downloaded: {audio}")
-    return 0
+        processed.append((ep, d, key))
+    return 0, processed
+
+
+def cmd_download(args, cfg: Config) -> int:
+    rc, _ = _do_download(args, cfg)
+    return rc
 
 
 def cmd_transcribe(args, cfg: Config) -> int:
@@ -87,8 +100,13 @@ def cmd_transcribe(args, cfg: Config) -> int:
     audio = next((f for f in ep_dir.iterdir() if f.name.startswith("audio")), None)
     if not audio:
         print("No audio file in episode dir."); return 1
-    transcriber = FasterWhisperTranscriber(model_size=cfg.whisper_model_size)
-    t = transcriber.transcribe(audio)
+    try:
+        transcriber = FasterWhisperTranscriber(model_size=cfg.whisper_model_size)
+        t = transcriber.transcribe(audio)
+    except Exception as e:
+        manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "transcribe", "failed", error=str(e))
+        print(f"transcribe failed: {e}")
+        return 1
     (ep_dir / "transcript.md").write_text(t.text, encoding="utf-8")
     manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "transcribe", "succeeded")
     print(f"transcribed: {ep_dir / 'transcript.md'}")
@@ -99,7 +117,12 @@ def cmd_prepare_summary(args, cfg: Config) -> int:
     ep_dir = Path(args.episode_dir)
     emeta = utils.read_episode_meta(ep_dir)
     text = (ep_dir / "transcript.md").read_text(encoding="utf-8")
-    out, category = summary.prepare_summary(ep_dir, Transcript(text=text, segments=[]), getattr(args, "category", None))
+    try:
+        out, category = summary.prepare_summary(ep_dir, Transcript(text=text, segments=[]), getattr(args, "category", None))
+    except Exception as e:
+        manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "summary", "failed", error=str(e))
+        print(f"prepare-summary failed: {e}")
+        return 1
     manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "summary", "pending")
     print(f"summary_request: {out} (category={category})")
     return 0
@@ -108,7 +131,12 @@ def cmd_prepare_summary(args, cfg: Config) -> int:
 def cmd_summarize(args, cfg: Config) -> int:
     ep_dir = Path(args.episode_dir)
     emeta = utils.read_episode_meta(ep_dir)
-    result = summary.summarize(ep_dir, cfg.runner)
+    try:
+        result = summary.summarize(ep_dir, cfg.runner)
+    except Exception as e:
+        manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "summary", "failed", error=str(e))
+        print(f"summarize failed: {e}")
+        return 1
     if result.status == "pending":
         manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "summary", "pending")
     print(result.message)
@@ -121,19 +149,19 @@ def cmd_complete_summary(args, cfg: Config) -> int:
     if not summary_md.exists():
         print(f"No summary.md at {summary_md}; write it first."); return 1
     emeta = utils.read_episode_meta(ep_dir)
-    manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "summary", "succeeded")
+    key = emeta["manifest_key"]
+    if manifest.get_episode(_manifest_path(cfg), key) is None:
+        print(f"Episode {key} not in manifest; run download first."); return 1
+    manifest.set_stage(_manifest_path(cfg), key, "summary", "succeeded")
     print(f"summary marked succeeded: {summary_md}")
     return 0
 
 
 def cmd_process(args, cfg: Config) -> int:
-    rc = cmd_download(args, cfg)
+    rc, processed = _do_download(args, cfg)
     if rc != 0:
         return rc
-    src = get_source(args.url)
-    episodes = _select_episodes(src.list_episodes(), args)
-    for ep in episodes:
-        d = _episode_dir_for(cfg, ep)
+    for ep, d, key in processed:
         args.episode_dir = str(d)
         if (d / "summary.md").exists():
             print(f"skip (already summarized): {d}")
@@ -155,7 +183,6 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="podtranscribe")
     sub = p.add_subparsers(dest="command", required=True)
 
-    # --config 经 parent parser 挂到每个子命令，支持 `download <url> --config <cfg>`
     parent = argparse.ArgumentParser(add_help=False)
     parent.add_argument("--config", default=None)
 

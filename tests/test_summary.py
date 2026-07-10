@@ -56,3 +56,18 @@ def test_summarize_unknown_runner_not_implemented(tmp_path):
     _make_request(tmp_path)
     with pytest.raises(NotImplementedError):
         summarize(tmp_path, runner_name="claude-cli")
+
+
+def test_prepare_summary_includes_episode_metadata(tmp_path):
+    from podtranscribe import utils
+    utils.write_episode_meta(tmp_path, {
+        "manifest_key": "rss:f:g",
+        "podcast": {"platform": "rss", "title": "大方谈钱"},
+        "episode": {"guid": "g", "title": "第1期", "enclosure_url": "http://x", "published_at": "Mon, 01 Jan 2026 00:00:00 GMT"},
+        "audio": "audio.mp3",
+    })
+    t = Transcript(text="聊投资基金和复利", segments=[])
+    out, category = prepare_summary(tmp_path, t)
+    content = out.read_text(encoding="utf-8")
+    assert "大方谈钱" in content  # 播客名
+    assert "第1期" in content  # 单集标题
