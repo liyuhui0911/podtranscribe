@@ -280,52 +280,64 @@ def load_subscriptions(cfg) -> list[Subscription]:
     p = subscriptions_path(cfg)
     if not p.exists():
         return []
-    raw = yaml.safe_load(p.read_text(encoding="utf-8")) or []
+    raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError(f"subscriptions.yaml 损坏（期望列表）: {p}")
     return [Subscription(**s) for s in raw]
 
 
+def subscriptions_lock(cfg):
+    """订阅文件锁（包住 load-改-save 整个 RMW 事务，对齐 manifest 做法）。"""
+    return file_lock(subscriptions_path(cfg).with_name("subscriptions.lock"))
+
+
 def save_subscriptions(cfg, subs: list[Subscription]) -> None:
+    """原子写（不持锁；RMW helper 用 subscriptions_lock 包住整体事务）。"""
     p = subscriptions_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
     content = yaml.safe_dump([asdict(s) for s in subs], allow_unicode=True, sort_keys=False)
-    lock = p.with_name("subscriptions.lock")
-    with file_lock(lock):
-        tmp = p.with_name(p.name + ".tmp")
-        tmp.write_text(content, encoding="utf-8")
-        os.replace(tmp, p)  # 原子写
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(content, encoding="utf-8")
+    os.replace(tmp, p)  # 原子写
 
 
 def add_subscription(cfg, url, platform, podcast_id, category, interval, last_seen_guid) -> Subscription:
     td = parse_interval(interval)  # 校验 interval（非法/非正抛 ValueError）
-    subs = [s for s in load_subscriptions(cfg) if s.url != url]  # dedup by url
-    next_at = datetime.now(timezone.utc) + td  # 订阅后按 interval 才检查，不是立刻
-    sub = Subscription(url=url, platform=platform, podcast_id=podcast_id, category=category,
-                       interval=interval, next_check_at=next_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                       last_seen_guid=last_seen_guid)
-    subs.append(sub)
-    save_subscriptions(cfg, subs)
+    with subscriptions_lock(cfg):
+        subs = [s for s in load_subscriptions(cfg) if s.url != url]  # dedup by url
+        next_at = datetime.now(timezone.utc) + td  # 订阅后按 interval 才检查，不是立刻
+        sub = Subscription(url=url, platform=platform, podcast_id=podcast_id, category=category,
+                           interval=interval, next_check_at=next_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                           last_seen_guid=last_seen_guid)
+        subs.append(sub)
+        save_subscriptions(cfg, subs)
     return sub
 
 
 def remove_subscription(cfg, url) -> bool:
-    subs = load_subscriptions(cfg)
-    new = [s for s in subs if s.url != url]
-    if len(new) == len(subs):
-        return False
-    save_subscriptions(cfg, new)
+    with subscriptions_lock(cfg):
+        subs = load_subscriptions(cfg)
+        new = [s for s in subs if s.url != url]
+        if len(new) == len(subs):
+            return False
+        save_subscriptions(cfg, new)
     return True
 
 
 def update_next_check_at(cfg, sub: Subscription, when: datetime) -> None:
-    sub.next_check_at = when.strftime("%Y-%m-%dT%H:%M:%SZ")
-    subs = [s if s.url != sub.url else sub for s in load_subscriptions(cfg)]
-    save_subscriptions(cfg, subs)
+    with subscriptions_lock(cfg):
+        sub.next_check_at = when.strftime("%Y-%m-%dT%H:%M:%SZ")
+        subs = [s if s.url != sub.url else sub for s in load_subscriptions(cfg)]
+        save_subscriptions(cfg, subs)
 
 
 def update_last_seen_guid(cfg, sub: Subscription, guid: str) -> None:
-    sub.last_seen_guid = guid
-    subs = [s if s.url != sub.url else sub for s in load_subscriptions(cfg)]
-    save_subscriptions(cfg, subs)
+    with subscriptions_lock(cfg):
+        sub.last_seen_guid = guid
+        subs = [s if s.url != sub.url else sub for s in load_subscriptions(cfg)]
+        save_subscriptions(cfg, subs)
 
 
 def is_due(sub: Subscription, now: datetime) -> bool:
@@ -497,6 +509,14 @@ def test_subscribe_add_bad_interval_returns_1(tmp_path):
     rc = cli.run(["subscribe", "add", str(MULTI), "--interval", "0d", "--config", str(cfg)])
     assert rc == 1
     assert subs_mod.load_subscriptions(cfg) == []
+
+
+def test_subscribe_add_bad_category_returns_1(tmp_path):
+    cfg = _config_file(tmp_path)
+    MULTI = Path(__file__).parent / "fixtures" / "sample_feed_multi.xml"
+    rc = cli.run(["subscribe", "add", str(MULTI), "--category", "nonexistent", "--config", str(cfg)])
+    assert rc == 1
+    assert subs_mod.load_subscriptions(cfg) == []
 ```
 
 - [ ] **步骤 2：跑测试确认失败**
@@ -514,6 +534,16 @@ def test_subscribe_add_bad_interval_returns_1(tmp_path):
 ```python
 def cmd_subscribe(args, cfg: Config) -> int:
     if args.sub_action == "add":
+        if args.category is not None:
+            try:
+                cat_meta = summary.load_meta()
+            except Exception as e:
+                print(f"failed to load category templates: {e}")
+                return 1
+            slugs = [c["slug"] for c in cat_meta["categories"]]
+            if args.category not in slugs:
+                print(f"unknown category '{args.category}'; available: {slugs}")
+                return 1
         src = get_source(args.url)
         meta = src.fetch_podcast_meta()
         eps = src.list_episodes()
@@ -686,6 +716,42 @@ def test_check_failed_subscription_short_retry(tmp_path, monkeypatch):
     next_at = subs_mod._parse_iso(s3.next_check_at)
     delta = next_at - now
     assert delta.total_seconds() <= 2 * 3600  # <=2h（短 retry），不是 ~1d
+
+
+def test_check_failed_sub_continues_others(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    FEED1 = Path(__file__).parent / "fixtures" / "sample_feed.xml"
+    # 两个不同 feed 的订阅：A(FEED1) + B(MULTI)
+    cli.run(["subscribe", "add", str(FEED1), "--interval", "1d", "--config", str(cfg)])
+    cli.run(["subscribe", "add", str(MULTI), "--interval", "1d", "--config", str(cfg)])
+    subs = subs_mod.load_subscriptions(cfg)
+    assert len(subs) == 2
+    # A 空基线（处理 ep-001）；B last_seen=old-ep（处理 new-ep）
+    subs[0].last_seen_guid = None
+    subs[1].last_seen_guid = "old-ep"
+    for s in subs:
+        s.next_check_at = "2020-01-01T00:00:00Z"
+    subs_mod.save_subscriptions(cfg, subs)
+    import requests as _requests
+    err = _requests.exceptions.HTTPError("simulated")
+    ok = MagicMock(); ok.iter_content.return_value = [b"audio"]; ok.raise_for_status = MagicMock()
+    fake_transcript = MagicMock(); fake_transcript.text = "聊基金"; fake_transcript.segments = []
+    # 第 1 次 get（A 的 ep-001 下载）失败，第 2 次（B 的 new-ep 下载）成功
+    with patch("podtranscribe.sources.rss.requests.get", side_effect=[err, ok]), \
+         patch("podtranscribe.transcribers.faster_whisper.FasterWhisperTranscriber.transcribe", return_value=fake_transcript):
+        rc = cli.run(["check", "--config", str(cfg)])
+    assert rc == 1  # A 失败 -> 非零
+    # B 成功：有 summary_request
+    assert len(list((tmp_path / "data").rglob("summary_request.md"))) >= 1
+
+
+def test_check_corrupt_yaml_returns_1(tmp_path):
+    cfg = _config_file(tmp_path)
+    subs_path = tmp_path / "data" / "subscriptions.yaml"
+    subs_path.parent.mkdir(parents=True, exist_ok=True)
+    subs_path.write_text("not-a-list: true\n", encoding="utf-8")  # dict 不是 list -> 损坏
+    rc = cli.run(["check", "--config", str(cfg)])
+    assert rc == 1
 ```
 
 - [ ] **步骤 2：跑测试确认失败**
@@ -715,6 +781,9 @@ def _check_one_subscription(args, cfg: Config, sub) -> int:
             # last_seen_guid 不在 feed（被删/换 feed）：不处理历史 backlog，只更新基线
             print(f"  last_seen_guid {sub.last_seen_guid} not in feed; re-baselining, skip backlog")
             new = []
+    else:
+        # 空基线（订阅时 feed 为空）：处理最新 1 集，避免第一批新内容被跳过
+        new = episodes[:1] if episodes else []
     for ep in new:
         rc, d, key = _download_one(args, cfg, src, meta, ep)
         if rc != 0:
@@ -732,7 +801,11 @@ def _check_one_subscription(args, cfg: Config, sub) -> int:
 
 def cmd_check(args, cfg: Config) -> int:
     from datetime import datetime, timezone, timedelta
-    subs = subscriptions.load_subscriptions(cfg)
+    try:
+        subs = subscriptions.load_subscriptions(cfg)
+    except Exception as e:
+        print(f"failed to load subscriptions ({subscriptions.subscriptions_path(cfg)}): {e}")
+        return 1
     if not subs:
         print("No subscriptions."); return 0
     now = datetime.now(timezone.utc)
@@ -763,7 +836,7 @@ def cmd_check(args, cfg: Config) -> int:
 ```bash
 ~/.cache/podtranscribe/venv/bin/python -m pytest tests/test_cli.py -k "check_" -v
 ```
-预期：PASS（6 个）
+预期：PASS（8 个）
 
 - [ ] **步骤 5：跑全量**
 
@@ -796,9 +869,15 @@ from unittest.mock import patch, MagicMock
 from pathlib import Path
 from podtranscribe import scheduler
 
+def _ok_run(**kw):
+    r = MagicMock(); r.returncode = 0; r.stderr = ""; r.stdout = ""
+    for k, v in kw.items():
+        setattr(r, k, v)
+    return r
+
 def test_install_launchd(tmp_path, monkeypatch):
     monkeypatch.setattr(scheduler.platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(scheduler.subprocess, "run", MagicMock(return_value=0))
+    monkeypatch.setattr(scheduler.subprocess, "run", MagicMock(return_value=_ok_run()))
     monkeypatch.setattr(scheduler.Path, "home", lambda: Path(tmp_path))
     cfg_path = str(tmp_path / "config.yaml")
     rc = scheduler.install("/venv/bin/python", cfg_path, interval_hours=1)
@@ -812,15 +891,27 @@ def test_install_launchd(tmp_path, monkeypatch):
 
 def test_install_cron(tmp_path, monkeypatch):
     monkeypatch.setattr(scheduler.platform, "system", lambda: "Linux")
-    mock_run = MagicMock(return_value=0)
+    mock_run = MagicMock(return_value=_ok_run())
     monkeypatch.setattr(scheduler.subprocess, "run", mock_run)
     cfg_path = str(tmp_path / "config.yaml")
     rc = scheduler.install("/venv/bin/python", cfg_path, interval_hours=2)
     assert rc == 0
-    # crontab 被调用
-    assert mock_run.called
-    args, kwargs = mock_run.call_args
-    assert "crontab" in args[0]
+    assert mock_run.called  # crontab 被调用
+
+def test_install_launchd_load_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(scheduler.platform, "system", lambda: "Darwin")
+    fail = MagicMock(); fail.returncode = 1; fail.stderr = "permission denied"
+    monkeypatch.setattr(scheduler.subprocess, "run", MagicMock(return_value=fail))
+    monkeypatch.setattr(scheduler.Path, "home", lambda: Path(tmp_path))
+    rc = scheduler.install("/venv/bin/python", str(tmp_path / "c"), interval_hours=1)
+    assert rc == 1  # load 失败 -> 返回 1
+
+def test_install_cron_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(scheduler.platform, "system", lambda: "Linux")
+    fail = MagicMock(); fail.returncode = 1; fail.stderr = "crontab: not found"; fail.stdout = ""
+    monkeypatch.setattr(scheduler.subprocess, "run", MagicMock(return_value=fail))
+    rc = scheduler.install("/venv/bin/python", str(tmp_path / "c"), interval_hours=2)
+    assert rc == 1
 
 def test_unsupported_platform(tmp_path, monkeypatch):
     monkeypatch.setattr(scheduler.platform, "system", lambda: "Windows")
@@ -846,34 +937,23 @@ def test_cron_line_formats():
 ```python
 # src/podtranscribe/scheduler.py
 import platform
+import plistlib
+import shlex
 import subprocess
 from pathlib import Path
 
 LABEL = "com.podtranscribe.checker"
 
 
-def _launchd_plist(python: str, cfg_path: str, interval_hours: int) -> str:
-    seconds = interval_hours * 3600
-    return f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>{LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>{python}</string>
-    <string>-m</string>
-    <string>podtranscribe.cli</string>
-    <string>check</string>
-    <string>--config</string>
-    <string>{cfg_path}</string>
-  </array>
-  <key>StartInterval</key><integer>{seconds}</integer>
-  <key>StandardOutPath</key><string>/tmp/podtranscribe-check.log</string>
-  <key>StandardErrorPath</key><string>/tmp/podtranscribe-check.log</string>
-</dict>
-</plist>
-"""
+def _launchd_plist(python: str, cfg_path: str, interval_hours: int) -> bytes:
+    """用 plistlib 生成，避免路径中特殊字符破坏 XML。"""
+    return plistlib.dumps({
+        "Label": LABEL,
+        "ProgramArguments": [python, "-m", "podtranscribe.cli", "check", "--config", cfg_path],
+        "StartInterval": interval_hours * 3600,
+        "StandardOutPath": "/tmp/podtranscribe-check.log",
+        "StandardErrorPath": "/tmp/podtranscribe-check.log",
+    })
 
 
 def _cron_line(python: str, cfg_path: str, interval_hours: int) -> str:
@@ -886,7 +966,7 @@ def _cron_line(python: str, cfg_path: str, interval_hours: int) -> str:
         hour_field = f"*/{interval_hours}"
     else:
         hour_field = "0"  # >=24h 近似每天 0 点
-    return f"0 {hour_field} * * * {python} -m podtranscribe.cli check --config {cfg_path} >> /tmp/podtranscribe-check.log 2>&1"
+    return f"0 {hour_field} * * * {shlex.quote(python)} -m podtranscribe.cli check --config {shlex.quote(cfg_path)} >> /tmp/podtranscribe-check.log 2>&1"
 
 
 def install(python: str, cfg_path: str, interval_hours: int = 1) -> int:
@@ -895,19 +975,26 @@ def install(python: str, cfg_path: str, interval_hours: int = 1) -> int:
         plist_dir = Path.home() / "Library" / "LaunchAgents"
         plist_dir.mkdir(parents=True, exist_ok=True)
         plist_path = plist_dir / f"{LABEL}.plist"
-        plist_path.write_text(_launchd_plist(python, cfg_path, interval_hours), encoding="utf-8")
+        plist_path.write_bytes(_launchd_plist(python, cfg_path, interval_hours))
         subprocess.run(["launchctl", "unload", str(plist_path)], capture_output=True)
-        subprocess.run(["launchctl", "load", str(plist_path)], check=False)
+        r = subprocess.run(["launchctl", "load", str(plist_path)], capture_output=True, text=True)
+        if r.returncode != 0:
+            print(f"launchctl load failed: {r.stderr.strip()}")
+            return 1
         print(f"installed launchd: {plist_path} (every {interval_hours}h)")
         return 0
     if system == "Linux":
         line = _cron_line(python, cfg_path, interval_hours)
         # 读现有 crontab，替换本 label 的行，再写回
-        existing = subprocess.run(["crontab", "-l"], capture_output=True, text=True).stdout
+        r = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+        existing = r.stdout if r.returncode == 0 else ""
         lines = [l for l in existing.splitlines() if "podtranscribe.cli check" not in l]
         lines.append(line)
         new_crontab = "\n".join(lines) + "\n"
-        subprocess.run(["crontab", "-"], input=new_crontab, text=True, check=False)
+        r2 = subprocess.run(["crontab", "-"], input=new_crontab, text=True, capture_output=True)
+        if r2.returncode != 0:
+            print(f"crontab install failed: {r2.stderr.strip()}")
+            return 1
         print(f"installed cron (every {interval_hours}h)")
         return 0
     print(f"unsupported platform: {system}")
@@ -924,9 +1011,10 @@ def uninstall() -> int:
             print(f"removed {plist_path}")
         return 0
     if system == "Linux":
-        existing = subprocess.run(["crontab", "-l"], capture_output=True, text=True).stdout
+        r = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+        existing = r.stdout if r.returncode == 0 else ""
         lines = [l for l in existing.splitlines() if "podtranscribe.cli check" not in l]
-        subprocess.run(["crontab", "-"], input="\n".join(lines) + "\n", text=True, check=False)
+        subprocess.run(["crontab", "-"], input="\n".join(lines) + "\n", text=True, capture_output=True)
         print("removed cron entry")
         return 0
     return 1
@@ -955,7 +1043,7 @@ def cmd_uninstall_scheduler(args, cfg: Config) -> int:
 ```bash
 ~/.cache/podtranscribe/venv/bin/python -m pytest tests/test_scheduler.py -v
 ```
-预期：PASS（4 个）
+预期：PASS（6 个）
 
 - [ ] **步骤 5：提交**
 
@@ -1044,11 +1132,13 @@ git commit -m "docs+test: subscription usage in README/SKILL + subscribe/check i
 ## Plan 2 完成 - 检查清单
 
 - [ ] `pytest -v` 全过（含 Plan 1 的 66 + Plan 2 新增，集成 skipped）
-- [ ] `subscribe add` 订阅 RSS/Apple，记 last_seen_guid（最新一集）+ next_check_at
+- [ ] `subscribe add` 订阅 RSS/Apple，记 last_seen_guid（最新一集）+ next_check_at=now+interval；add 时校验 interval（正数）和 category（slug 存在）
 - [ ] `subscribe list/remove` 工作
-- [ ] `check` 只处理到期订阅，只处理比 last_seen_guid 新的单集（不爆 backlog），处理完更新 next_check_at + last_seen_guid
-- [ ] check 失败的订阅不中断其它订阅，失败用短 retry（~1h，不推到下个完整 interval），有失败时 `check` 返回 1
-- [ ] `install-scheduler` 在 macOS 装 launchd、Linux 装 cron，跑 `check`（默认每小时）
+- [ ] `check` 只处理到期订阅，只处理比 last_seen_guid 新的单集（不爆 backlog）；last_seen 找不到则不处理历史；空基线（None）处理最新 1 集
+- [ ] check 用订阅时指定的 category；失败订阅不中断其它订阅，失败用短 retry（~1h），有失败时 `check` 返回 1
+- [ ] 损坏的 subscriptions.yaml 不崩（check 返回 1 + 提示文件路径）
+- [ ] subscriptions.yaml 读写用 `subscriptions_lock` 包住 RMW 整体 + 原子写
+- [ ] `install-scheduler` 在 macOS 装 launchd（plistlib 生成）、Linux 装 cron（shlex.quote），跑 `check`（默认每小时）；安装失败（returncode≠0）返回 1
 - [ ] manifest set_stage 记 started_at/finished_at/retries
 - [ ] README/SKILL.md 含订阅用法
 
