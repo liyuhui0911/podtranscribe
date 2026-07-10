@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Runtime data / venv / model cache default to outside the repo
+# (~/.Podcasts, ~/.cache/podtranscribe); ignore if someone configures them inside.
+/data/
+/cache/
+/Podcasts/
