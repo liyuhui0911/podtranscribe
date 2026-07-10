@@ -27,3 +27,32 @@ def test_prepare_summary_writes_request(tmp_path):
     content = out.read_text(encoding="utf-8")
     assert "投资" in content
     assert "聊投资基金和复利" in content
+
+# 追加到 tests/test_summary.py
+from podtranscribe.summary import summarize, SummarizeResult
+from pathlib import Path
+
+def _make_request(tmp_path):
+    (tmp_path / "summary_request.md").write_text("prompt", encoding="utf-8")
+
+def test_summarize_interactive_agent_leaves_pending(tmp_path):
+    _make_request(tmp_path)
+    result = summarize(tmp_path, runner_name="interactive-agent")
+    assert result.status == "pending"
+    assert not (tmp_path / "summary.md").exists()
+
+def test_summarize_no_runner_leaves_pending(tmp_path):
+    _make_request(tmp_path)
+    result = summarize(tmp_path, runner_name=None)
+    assert result.status == "pending"
+
+def test_summarize_missing_request_raises(tmp_path):
+    import pytest
+    with pytest.raises(FileNotFoundError):
+        summarize(tmp_path, runner_name="interactive-agent")
+
+def test_summarize_unknown_runner_not_implemented(tmp_path):
+    import pytest
+    _make_request(tmp_path)
+    with pytest.raises(NotImplementedError):
+        summarize(tmp_path, runner_name="claude-cli")

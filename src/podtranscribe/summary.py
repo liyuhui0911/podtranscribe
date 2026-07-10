@@ -41,3 +41,28 @@ def prepare_summary(episode_dir, transcript: Transcript, category: str | None = 
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(prompt, encoding="utf-8")
     return out, category
+
+
+# 追加到 src/podtranscribe/summary.py
+from dataclasses import dataclass
+
+
+@dataclass
+class SummarizeResult:
+    status: str          # pending | succeeded | failed
+    summary_path: str | None
+    message: str
+
+
+def summarize(episode_dir, runner_name: str | None) -> SummarizeResult:
+    req = Path(episode_dir) / "summary_request.md"
+    if not req.exists():
+        raise FileNotFoundError(f"No summary_request at {req}; run prepare-summary first.")
+    if runner_name in (None, "interactive-agent"):
+        return SummarizeResult(
+            status="pending",
+            summary_path=None,
+            message=f"summary pending at {req}; read it and write summary.md (interactive-agent runner).",
+        )
+    # 子进程/API runner 在 Plan 4 加。
+    raise NotImplementedError(f"runner '{runner_name}' not implemented in MVP (Plan 1).")
