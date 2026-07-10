@@ -6,9 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **PodTranscribe** 是一个 **agent 无关** 的 skill：给定播客链接（小宇宙 / Apple Podcasts），下载音频 -> 生成逐字稿（本地 + API 多种方案）-> 按类别用模板总结。还支持订阅某播客、定时自动处理新单集。
 
-仓库根目录**就是** skill 根目录。skill 由 `SKILL.md`（薄指引）+ Python 脚本组成；运行时数据、venv、模型缓存都在仓库外（见下文）。**不绑定 Claude**：总结由可配置的 LLM runner 完成，Claude / Codex / 直接 API / 自定义命令都只是可选 runner。任何能跑 shell 命令 + 读写文件的 agent 平台（含国产平台如 Coze/Dify/扣子）都能用；每个平台一份薄入口文件（`SKILL.md` / `AGENTS.md` / `platform/generic-system-prompt.md`），加平台不改代码。
+仓库根目录**就是** skill 根目录。skill 由 `SKILL.md`（薄指引）+ Python 脚本组成；运行时数据、venv、模型缓存都在仓库外（见下文）。**不绑定 Claude**：总结由可配置的 LLM runner 完成，Claude / Codex / 直接 API / 自定义命令都只是可选 runner。任何能跑 shell 命令 + 读写文件的 agent 平台（含国产平台如 Coze/Dify/扣子）都能用；每个平台一份薄入口文件（`SKILL.md` / `AGENTS.md` / `agents/openai.yaml` / `platform/generic-system-prompt.md`），加平台不改代码。
 
-**状态：实现前。** 权威设计见 [docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)（v2）--动手实现前先读它。目前还没有 build/lint/test 工具。
+**状态：实现前。** 权威设计见 [docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)（v4）--动手实现前先读它。目前还没有 build/lint/test 工具。
 
 ## 通用编码规则
 
@@ -20,9 +20,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 架构（全局）
 
-**核心原则**：CLI 只负责下载、转写、生成"总结请求包"（`summary_request`），不强依赖任何 agent。总结由 runner 完成；没配 runner 时只产出"待总结任务"（`summary_status=pending`），**绝不报假完成**。
+**核心原则**：核心 CLI 不绑定 LLM--默认做下载、转写、生成"总结请求包"（`summary_request`），不强依赖任何 agent；配了 runner 时可由 runner 完成最终总结。没配 runner 时只产出"待总结任务"（`summary_status=pending`），**绝不报假完成**。
 
-**LLM runner 抽象**（解耦 Claude 的关键）：runner 接口极简 `run(prompt)->str`，分块/汇总编排由 CLI 做。5 个 runner：`interactive-agent`（交互式时宿主 agent 自己当 runner）、`claude-cli`、`codex-cli`、`openai-api`、`custom-command`。`scripts/runners/` 每个一个文件，可插拔。
+**LLM runner 抽象**（解耦 Claude 的关键）：runner 接口极简 `run(prompt)->str`，分块/汇总编排由 CLI 做。5 个 runner：`interactive-agent`（交互式时宿主 agent 自己当 runner）、`claude-cli`、`codex-cli`、`openai-api`、`custom-command`。**v1 优先级**：必做 = `interactive-agent` / `openai-api` / `custom-command`；可选 = `claude-cli`；待确认 = `codex-cli`（不作 v1 强承诺）。`scripts/runners/` 每个一个文件，可插拔。
 
 **混合执行模型**：
 - 交互式（agent 内）：agent 跑 `download` + `transcribe` + `prepare-summary`，然后自己当 runner 套模板写总结（无外部进程、无额外 key）。
@@ -60,4 +60,4 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 小宇宙非官方 API 可能变 -> spike + 隔离 + 降级；spike 失败则 v1 不支持。
 - 长逐字稿超上下文 -> map-reduce 分块。
 - pyannote（WhisperX 分离）需 HuggingFace token + 接受模型条款 -> installer 引导。
-- Codex 侧 agent 配置格式待确认。
+- `agents/openai.yaml` schema 按 Codex skill 规范实现时确认；`codex-cli` runner 随之待确认（见 spec §4 优先级）。

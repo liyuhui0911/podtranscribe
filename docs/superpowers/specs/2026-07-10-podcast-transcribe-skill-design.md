@@ -1,6 +1,6 @@
 # 播客转写 Skill 设计文档
 
-- **日期：** 2026-07-10（v3，按跨平台 + 安装 UX 复核收紧）
+- **日期：** 2026-07-10（v4，按 Codex 复核：Codex 侧文件名 / CLI 职责表述 / README 边界 / runner 优先级）
 - **状态：** 头脑风暴已确认 -> 待写实现计划
 - **平台：** macOS（主）+ Linux
 - **agent 无关性：** 不绑定 Claude；核心是 CLI + runner 抽象，任何能跑命令+读写文件的 agent 平台都能用
@@ -12,13 +12,13 @@
 1. **按需**：识别播客链接（小宇宙 / Apple Podcasts）-> 下载音频 -> 生成逐字稿（本地 + API 多种方案）-> 按类别用模板总结。
 2. **订阅**：订阅某播客，定时监测是否有新单集，有则自动跑流程 1。
 
-**核心原则**：CLI 只负责下载、转写、生成"总结请求包"（`summary_request`），**不强依赖任何特定 agent**。总结由可配置的 **LLM runner** 完成；没配 runner 时只产出"待总结任务"，不报假完成。
+**核心原则**：核心 CLI 不绑定 LLM--默认做下载、转写、生成"总结请求包"（`summary_request`），不强依赖任何特定 agent；配了 runner 时可由 runner 完成最终总结。没配 runner 时只产出"待总结任务"，不报假完成。
 
 ## 2. 范围与关键决策
 
 - **平台**：macOS（主）+ Linux。调度用 launchd（macOS）/ cron（Linux）。本地转写 macOS 用 mlx-whisper 提速，Linux 用 faster-whisper。
 - **转写 backend**：faster-whisper、mlx-whisper、WhisperX、OpenAI API、阿里云 Paraformer（后两者 + WhisperX 提供说话人分离）。
-- **LLM runner 抽象**（取代"绑定 claude headless"）：见 §4。总结可由 `interactive-agent` / `claude-cli` / `codex-cli` / `openai-api` / `custom-command` 任一 runner 完成；默认不强依赖某一个。
+- **LLM runner 抽象**（取代"绑定 claude headless"）：见 §4。总结可由 `interactive-agent` / `claude-cli` / `codex-cli` / `openai-api` / `custom-command` 任一 runner 完成；默认不强依赖某一个（v1 优先级见 §4）。
 - **agent 平台无关**：核心是 CLI + runner 抽象 + 纯文件模板/manifest。任何能跑 shell 命令 + 读写文件的 agent（Claude Code / Codex / 国产平台如 Coze/Dify/扣子等）都能用；**加一个平台 = 加一份薄"入口"说明文件，不改代码**（见 §12）。
 - **执行模型（混合）**：
   - 交互式（任一 agent 内）：agent 跑 download + transcribe + prepare-summary，**自己作为 runner 套模板写总结**（无需外部进程、无需额外 API key）。
@@ -39,7 +39,9 @@ podcast-transcribe/                 # 仓库根 = skill 根
 ├── LICENSE
 ├── pyproject.toml                  # 依赖 + optional extras([faster]/[mlx]/[whisperx]/[api])
 ├── .gitignore                      # 忽略 data_dir、venv、模型缓存、.DS_Store
-├── AGENTS.md                       # Codex 侧入口（Codex 自管，不归 skill 控制）
+├── AGENTS.md                       # Codex 项目说明（Codex 自管，不归 skill 控制）
+├── agents/                         # 各 agent 平台 skill 元数据
+│   └── openai.yaml                 # Codex/OpenAI 侧 skill 元数据（按 Codex skill 规范）
 ├── CLAUDE.md                       # Claude 侧指引（本仓库已有）
 ├── platform/                       # 通用 / 其它 agent 平台入口模板
 │   └── generic-system-prompt.md    # 国产及其它平台（Coze/Dify/扣子等）改编用
@@ -118,13 +120,15 @@ podcast-transcribe/                 # 仓库根 = skill 根
 
 可选 runner（config `runner` 字段）：
 
-| runner | 说明 | 适用 |
-|---|---|---|
-| `interactive-agent` | 仅标记，不调子进程。宿主 agent 自己当 runner（读 summary_request、写 summary） | 交互式 |
-| `claude-cli` | 子进程调 `claude -p '<prompt>'` | 后台 |
-| `codex-cli` | 子进程调 codex headless | 后台 |
-| `openai-api` | 直接 HTTP 调 OpenAI（自管上下文） | 后台/无 agent |
-| `custom-command` | 用户自定义命令（stdin/临时文件收 prompt，stdout 出总结） | 任意 |
+| runner | 说明 | 适用 | v1 优先级 |
+|---|---|---|---|
+| `interactive-agent` | 仅标记，不调子进程。宿主 agent 自己当 runner（读 summary_request、写 summary） | 交互式 | 必做 |
+| `openai-api` | 直接 HTTP 调 OpenAI（自管上下文） | 后台/无 agent | 必做 |
+| `custom-command` | 用户自定义命令（stdin/临时文件收 prompt，stdout 出总结） | 任意 | 必做 |
+| `claude-cli` | 子进程调 `claude -p '<prompt>'` | 后台 | 可选 |
+| `codex-cli` | 子进程调 codex headless | 后台 | 待确认（格式未定，不作 v1 强承诺） |
+
+**v1 优先级**：必做 = `interactive-agent` / `openai-api` / `custom-command`；可选 = `claude-cli`；待确认 = `codex-cli`。
 
 **默认不强依赖任一 runner**：后台没配 runner 时，`check` 只产出 `summary_request` + `summary_status=pending`，明确提示"待总结任务在 <path>"，**绝不报假完成**。交互式天然用 `interactive-agent`。
 
@@ -251,11 +255,12 @@ podcast-transcribe/                 # 仓库根 = skill 根
 
 ## 12. 仓库文件与开源
 
-- `README.md`：安装、使用、配置、测试说明
+- `README.md`：安装、使用、配置、测试说明。**README/SKILL.md 边界**：README.md 面向人类和 GitHub；agent 执行**只读 SKILL.md**，SKILL.md 不默认要求读 README（避免 runtime 加载辅助文档）。
 - `LICENSE`、`pyproject.toml`、`.gitignore`（忽略 data_dir / venv / 模型缓存 / .DS_Store）
 - **平台入口（agent 无关的关键）**：agent 无关核心 = CLI + runner 抽象 + 纯文件模板/manifest。任何能 (a) 跑 shell 命令 (b) 读写文件的 agent 平台都能用。每个平台只需一份**薄"入口"说明**告诉该 agent 怎么驱动 CLI + 自己当 `interactive-agent` runner。仓库内带：
   - `SKILL.md`（Claude Code 入口，frontmatter `name`/`description` + 执行流程，保持薄；description 写清触发场景，如"用户给播客链接要逐字稿/总结，或要订阅播客自动处理"）
-  - `AGENTS.md`（Codex 入口，Codex 自管）
+  - `AGENTS.md`（Codex 项目说明，Codex 自管，不动）
+  - `agents/openai.yaml`（Codex/OpenAI 侧 skill 元数据，按 Codex skill 规范）
   - `platform/generic-system-prompt.md`（通用入口模板，给国产/其它平台如 Coze/Dify/扣子等粘贴改编）
   - 加一个新平台 = 加一份入口文件，**不改代码**
 - `CLAUDE.md`（Claude 侧详细指引，本仓库已有）
@@ -268,7 +273,7 @@ podcast-transcribe/                 # 仓库根 = skill 根
 - 长逐字稿上下文超限 -> map-reduce 分块（§5）。
 - pyannote 授权（HF token + 条款）用于 WhisperX 分离，installer 引导。
 - 本地模型磁盘占用（whisper large-v3 ~3GB），installer 提示大小 + 可配缓存路径。
-- Codex/其它平台 agent 配置格式待确认。
+- `agents/openai.yaml` 的 schema 按 Codex skill 规范实现时确认；`codex-cli` runner 随之待确认（见 §4 优先级）。
 
 ## 14. v1 不做（out of scope）
 
