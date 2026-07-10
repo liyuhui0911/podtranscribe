@@ -1,46 +1,46 @@
-# PodTranscribe MVP Pipeline Implementation Plan (Plan 1 of 4)
+# PodTranscribe MVP 流水线实现计划（4 个计划中的 Plan 1）
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **给执行 agent：** 必需子技能：用 superpowers:subagent-driven-development（推荐）或 superpowers:executing-plans 按任务逐条实现本计划。步骤用复选框（`- [ ]`）语法跟踪。
 
-**Goal:** Build the on-demand pipeline: give an RSS/Apple podcast link → download audio → transcribe (faster-whisper) → prepare a summary request package → (interactive-agent runner) summarize. End-to-end vertical slice, fully tested.
+**目标：** 搭建按需流水线：给一个 RSS/Apple 播客链接 -> 下载音频 -> 转写（faster-whisper）-> 生成总结请求包 ->（interactive-agent runner）总结。端到端的纵向切片，完整测试。
 
-**Architecture:** Standard installable Python package `podtranscribe` (src-layout) with pluggable source adapters, transcribers, and runners. CLI (`argparse`) orchestrates: `download` → `transcribe` → `prepare-summary` → `summarize` (or `process` for all). A versioned `manifest.json` (atomic write + file lock) tracks per-episode stage status. The interactive-agent runner leaves `summary_status=pending` for the host agent to write — the CLI never fakes completion.
+**架构：** 标准可安装 Python 包 `podtranscribe`（src 布局），含可插拔的 source adapter、transcriber、runner。CLI（`argparse`）编排：`download` -> `transcribe` -> `prepare-summary` -> `summarize`（或用 `process` 一次跑完）。版本化的 `manifest.json`（原子写 + 文件锁）跟踪每个单集的阶段状态。interactive-agent runner 会把 `summary_status` 留为 `pending`，由宿主 agent 来写总结--CLI 绝不假装完成。
 
-**Tech Stack:** Python ≥3.10, `feedparser` (RSS), `requests` (HTTP), `pyyaml` (config/templates), `faster-whisper` (local transcription, `[faster]` extra). Tests: `pytest`.
+**技术栈：** Python ≥3.10，`feedparser`（RSS）、`requests`（HTTP）、`pyyaml`（配置/模板）、`faster-whisper`（本地转写，`[faster]` extra）。测试：`pytest`。
 
-**Plan 1 scope (YAGNI):** RSS + Apple sources only (小宇宙 = Plan 4). One transcriber (faster-whisper). One runner (interactive-agent). Single-segment summaries (chunking = Plan 3). Two category templates. Keyword-heuristic classify (LLM classify arrives with openai-api runner in Plan 4). Manifest fields limited to what Plan 1 populates (backend/runner/hashes fields added in Plan 3).
+**Plan 1 范围（YAGNI）：** 仅 RSS + Apple 源（小宇宙 = Plan 4）。一个 transcriber（faster-whisper）。一个 runner（interactive-agent）。单段总结（分块 = Plan 3）。两个类别模板。关键词启发式判类（LLM 判类随 openai-api runner 在 Plan 4 引入）。manifest 字段仅限 Plan 1 会写入的（backend/runner/hash 字段在 Plan 3 补）。
 
 ---
 
-## File Structure
+## 文件结构
 
 ```
 podtranscribe/
-├── pyproject.toml                      # package + deps + [faster] extra + console script
+├── pyproject.toml                      # 包 + 依赖 + [faster] extra + console 脚本
 ├── config/
-│   └── config.example.yaml             # config template
+│   └── config.example.yaml             # 配置模板
 ├── src/podtranscribe/
 │   ├── __init__.py
-│   ├── cli.py                          # argparse entry: download/transcribe/prepare-summary/summarize/process
-│   ├── config.py                       # load config, defaults, data_dir/cache_dir
-│   ├── paths.py                        # slugify, episode_dir
-│   ├── manifest.py                     # versioned schema, atomic write, file lock, stage status
+│   ├── cli.py                          # argparse 入口：download/transcribe/prepare-summary/summarize/process
+│   ├── config.py                       # 加载配置、默认值、data_dir/cache_dir
+│   ├── paths.py                        # slugify、episode_dir
+│   ├── manifest.py                     # 版本化 schema、原子写、文件锁、阶段状态
 │   ├── sources/
-│   │   ├── __init__.py                 # registry + detect()
-│   │   ├── base.py                     # Episode dataclass, SourceAdapter ABC
-│   │   ├── rss.py                       # RSSSource (feedparser)
-│   │   └── apple.py                    # AppleSource (iTunes Lookup → RSS)
+│   │   ├── __init__.py                 # 注册表 + detect()
+│   │   ├── base.py                     # Episode dataclass、SourceAdapter ABC
+│   │   ├── rss.py                       # RSSSource（feedparser）
+│   │   └── apple.py                    # AppleSource（iTunes Lookup -> RSS）
 │   ├── transcribers/
 │   │   ├── __init__.py
-│   │   ├── base.py                      # Transcript dataclass, Transcriber ABC
-│   │   └── faster_whisper.py            # FasterWhisperTranscriber (lazy import)
+│   │   ├── base.py                      # Transcript dataclass、Transcriber ABC
+│   │   └── faster_whisper.py            # FasterWhisperTranscriber（懒加载）
 │   ├── runners/
 │   │   ├── __init__.py
 │   │   ├── base.py                     # Runner ABC
-│   │   └── interactive_agent.py         # InteractiveAgentRunner (no-op, leaves pending)
-│   └── summary.py                      # classify + prepare_summary + summarize orchestration
+│   │   └── interactive_agent.py         # InteractiveAgentRunner（空操作，留 pending）
+│   └── summary.py                      # classify + prepare_summary + summarize 编排
 ├── templates/
-│   ├── _meta.yaml                      # category list (slugs, display names, word ranges, hints)
+│   ├── _meta.yaml                      # 类别清单（slug、展示名、字数、提示词）
 │   ├── investment-finance.md
 │   └── novel.md
 └── tests/
@@ -63,15 +63,15 @@ podtranscribe/
 
 ---
 
-## Task 1: Project scaffold
+## 任务 1：项目脚手架
 
-**Files:**
-- Create: `pyproject.toml`
-- Create: `src/podtranscribe/__init__.py`
-- Create: `config/config.example.yaml`
-- Modify: `.gitignore` (already exists; append `dist/`, `build/`, `*.egg-info` if missing)
+**文件：**
+- 创建：`pyproject.toml`
+- 创建：`src/podtranscribe/__init__.py`
+- 创建：`config/config.example.yaml`
+- 修改：`.gitignore`（已存在；如缺则补 `dist/`、`build/`、`*.egg-info`）
 
-- [ ] **Step 1: Write `pyproject.toml`**
+- [ ] **步骤 1：写 `pyproject.toml`**
 
 ```toml
 [build-system]
@@ -106,16 +106,16 @@ where = ["src"]
 testpaths = ["tests"]
 ```
 
-- [ ] **Step 2: Write `src/podtranscribe/__init__.py`**
+- [ ] **步骤 2：写 `src/podtranscribe/__init__.py`**
 
 ```python
 __version__ = "0.1.0"
 ```
 
-- [ ] **Step 3: Write `config/config.example.yaml`**
+- [ ] **步骤 3：写 `config/config.example.yaml`**
 
 ```yaml
-# PodTranscribe config — copy to <data_dir>/config.yaml and edit.
+# PodTranscribe 配置 - 复制到 <data_dir>/config.yaml 后修改。
 data_dir: ~/Podcasts
 cache_dir: ~/.cache/podtranscribe
 model_cache_dir: ~/.cache/podtranscribe/models
@@ -128,14 +128,14 @@ api_keys:
   aliyun: ""
 ```
 
-- [ ] **Step 4: Ensure `.gitignore` covers build artifacts**
+- [ ] **步骤 4：确保 `.gitignore` 覆盖构建产物**
 
-Append to `.gitignore` if absent: `dist/`, `build/`, `*.egg-info/`.
+如缺则往 `.gitignore` 追加：`dist/`、`build/`、`*.egg-info/`。
 
-- [ ] **Step 5: Install package in editable mode and commit**
+- [ ] **步骤 5：以可编辑模式安装并提交**
 
 ```bash
-# [dev] suffices for tests (faster-whisper is mocked); add ,faster for real transcription.
+# [dev] 足够跑测试（faster-whisper 已 mock）；真实转写加 ,faster。
 pip install -e ".[dev]"
 git add pyproject.toml src/podtranscribe/__init__.py config/config.example.yaml .gitignore
 git commit -m "chore: scaffold podtranscribe package"
@@ -143,13 +143,13 @@ git commit -m "chore: scaffold podtranscribe package"
 
 ---
 
-## Task 2: paths.py — slugify and episode_dir
+## 任务 2：paths.py - slugify 与 episode_dir
 
-**Files:**
-- Create: `src/podtranscribe/paths.py`
-- Test: `tests/test_paths.py`
+**文件：**
+- 创建：`src/podtranscribe/paths.py`
+- 测试：`tests/test_paths.py`
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **步骤 1：写失败测试**
 
 ```python
 # tests/test_paths.py
@@ -173,14 +173,14 @@ def test_episode_dir_joins_podcast_and_episode(tmp_path):
     assert d == Path(tmp_path) / "pod-slug" / "ep-slug"
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [ ] **步骤 2：运行测试确认失败**
 
 ```bash
 pytest tests/test_paths.py -v
 ```
-Expected: FAIL with `ModuleNotFoundError: No module named 'podtranscribe.paths'`
+预期：FAIL，`ModuleNotFoundError: No module named 'podtranscribe.paths'`
 
-- [ ] **Step 3: Write minimal implementation**
+- [ ] **步骤 3：写最小实现**
 
 ```python
 # src/podtranscribe/paths.py
@@ -199,14 +199,14 @@ def episode_dir(data_dir, podcast_slug: str, episode_slug: str) -> Path:
     return Path(data_dir) / podcast_slug / episode_slug
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [ ] **步骤 4：运行测试确认通过**
 
 ```bash
 pytest tests/test_paths.py -v
 ```
-Expected: PASS (5 tests)
+预期：PASS（5 个测试）
 
-- [ ] **Step 5: Commit**
+- [ ] **步骤 5：提交**
 
 ```bash
 git add src/podtranscribe/paths.py tests/test_paths.py
@@ -215,13 +215,13 @@ git commit -m "feat: add paths.slugify and episode_dir"
 
 ---
 
-## Task 3: manifest.py — schema, load, atomic save, file lock
+## 任务 3：manifest.py - schema、load、原子 save、文件锁
 
-**Files:**
-- Create: `src/podtranscribe/manifest.py`
-- Test: `tests/test_manifest.py`
+**文件：**
+- 创建：`src/podtranscribe/manifest.py`
+- 测试：`tests/test_manifest.py`
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **步骤 1：写失败测试**
 
 ```python
 # tests/test_manifest.py
@@ -250,18 +250,18 @@ def test_file_lock_creates_lock_file_and_releases(tmp_path):
     lock = tmp_path / "manifest.lock"
     with manifest.file_lock(lock):
         assert lock.exists()
-    # lock file remains on disk after release; the fd is closed and the lock released
+    # 退出后锁文件仍在磁盘上；fd 已关闭、锁已释放
     assert lock.exists()
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [ ] **步骤 2：运行测试确认失败**
 
 ```bash
 pytest tests/test_manifest.py -v
 ```
-Expected: FAIL with `ModuleNotFoundError`
+预期：FAIL，`ModuleNotFoundError`
 
-- [ ] **Step 3: Write minimal implementation**
+- [ ] **步骤 3：写最小实现**
 
 ```python
 # src/podtranscribe/manifest.py
@@ -293,7 +293,7 @@ def save(manifest_path, data: dict) -> None:
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = manifest_path.with_name(manifest_path.name + ".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, manifest_path)  # atomic on POSIX
+    os.replace(tmp, manifest_path)  # POSIX 上原子
 
 
 @contextmanager
@@ -309,14 +309,14 @@ def file_lock(lock_path):
         fh.close()
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [ ] **步骤 4：运行测试确认通过**
 
 ```bash
 pytest tests/test_manifest.py -v
 ```
-Expected: PASS (5 tests)
+预期：PASS（5 个测试）
 
-- [ ] **Step 5: Commit**
+- [ ] **步骤 5：提交**
 
 ```bash
 git add src/podtranscribe/manifest.py tests/test_manifest.py
@@ -325,16 +325,16 @@ git commit -m "feat: add manifest load/save with atomic write and file lock"
 
 ---
 
-## Task 4: manifest.py — upsert episode + stage status
+## 任务 4：manifest.py - upsert 单集 + 阶段状态
 
-**Files:**
-- Modify: `src/podtranscribe/manifest.py`
-- Test: `tests/test_manifest.py` (append)
+**文件：**
+- 修改：`src/podtranscribe/manifest.py`
+- 测试：`tests/test_manifest.py`（追加）
 
-- [ ] **Step 1: Append failing tests**
+- [ ] **步骤 1：追加失败测试**
 
 ```python
-# append to tests/test_manifest.py
+# 追加到 tests/test_manifest.py
 from podtranscribe.manifest import upsert_episode, set_stage, get_episode
 
 def test_upsert_episode_adds_episode_and_stages(tmp_path):
@@ -363,17 +363,17 @@ def test_get_episode_missing_returns_none(tmp_path):
     assert get_episode(tmp_path / "manifest.json", "nope") is None
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [ ] **步骤 2：运行测试确认失败**
 
 ```bash
 pytest tests/test_manifest.py -v
 ```
-Expected: FAIL with `ImportError: cannot import name 'upsert_episode'`
+预期：FAIL，`ImportError: cannot import name 'upsert_episode'`
 
-- [ ] **Step 3: Append implementation**
+- [ ] **步骤 3：追加实现**
 
 ```python
-# append to src/podtranscribe/manifest.py
+# 追加到 src/podtranscribe/manifest.py
 def upsert_episode(manifest_path, key: str, episode_meta: dict) -> None:
     data = load(manifest_path)
     ep = data["episodes"].setdefault(key, {})
@@ -394,14 +394,14 @@ def get_episode(manifest_path, key: str):
     return data["episodes"].get(key)
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [ ] **步骤 4：运行测试确认通过**
 
 ```bash
 pytest tests/test_manifest.py -v
 ```
-Expected: PASS (9 tests)
+预期：PASS（9 个测试）
 
-- [ ] **Step 5: Commit**
+- [ ] **步骤 5：提交**
 
 ```bash
 git add src/podtranscribe/manifest.py tests/test_manifest.py
@@ -410,13 +410,13 @@ git commit -m "feat: add manifest upsert/stage status helpers"
 
 ---
 
-## Task 5: config.py — load config and defaults
+## 任务 5：config.py - 加载配置与默认值
 
-**Files:**
-- Create: `src/podtranscribe/config.py`
-- Test: `tests/test_config.py`
+**文件：**
+- 创建：`src/podtranscribe/config.py`
+- 测试：`tests/test_config.py`
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **步骤 1：写失败测试**
 
 ```python
 # tests/test_config.py
@@ -444,14 +444,14 @@ def test_data_dir_expands_home(tmp_path):
     assert "~" not in str(cfg.data_dir)
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [ ] **步骤 2：运行测试确认失败**
 
 ```bash
 pytest tests/test_config.py -v
 ```
-Expected: FAIL with `ModuleNotFoundError`
+预期：FAIL，`ModuleNotFoundError`
 
-- [ ] **Step 3: Write minimal implementation**
+- [ ] **步骤 3：写最小实现**
 
 ```python
 # src/podtranscribe/config.py
@@ -493,14 +493,14 @@ def load_config(path) -> Config:
     return cfg
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [ ] **步骤 4：运行测试确认通过**
 
 ```bash
 pytest tests/test_config.py -v
 ```
-Expected: PASS (3 tests)
+预期：PASS（3 个测试）
 
-- [ ] **Step 5: Commit**
+- [ ] **步骤 5：提交**
 
 ```bash
 git add src/podtranscribe/config.py tests/test_config.py
@@ -509,14 +509,14 @@ git commit -m "feat: add config loading with defaults"
 
 ---
 
-## Task 6: sources/base.py — Episode and SourceAdapter
+## 任务 6：sources/base.py - Episode 与 SourceAdapter
 
-**Files:**
-- Create: `src/podtranscribe/sources/__init__.py` (empty)
-- Create: `src/podtranscribe/sources/base.py`
-- Test: `tests/sources/test_base.py`
+**文件：**
+- 创建：`src/podtranscribe/sources/__init__.py`（空）
+- 创建：`src/podtranscribe/sources/base.py`
+- 测试：`tests/sources/test_base.py`
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **步骤 1：写失败测试**
 
 ```python
 # tests/sources/test_base.py
@@ -533,14 +533,14 @@ def test_source_adapter_cannot_instantiate_directly():
         SourceAdapter()
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [ ] **步骤 2：运行测试确认失败**
 
 ```bash
 pytest tests/sources/test_base.py -v
 ```
-Expected: FAIL with `ModuleNotFoundError`
+预期：FAIL，`ModuleNotFoundError`
 
-- [ ] **Step 3: Write minimal implementation**
+- [ ] **步骤 3：写最小实现**
 
 ```python
 # src/podtranscribe/sources/base.py
@@ -584,32 +584,32 @@ class SourceAdapter(ABC):
 # src/podtranscribe/sources/__init__.py
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [ ] **步骤 4：运行测试确认通过**
 
 ```bash
 pytest tests/sources/test_base.py -v
 ```
-Expected: PASS (2 tests)
+预期：PASS（2 个测试）
 
-- [ ] **Step 5: Commit**
+- [ ] **步骤 5：提交**
 
 ```bash
 git add src/podtranscribe/sources/__init__.py src/podtranscribe/sources/base.py tests/sources/__init__.py tests/sources/test_base.py
 git commit -m "feat: add Episode dataclass and SourceAdapter interface"
 ```
 
-*(Create `tests/sources/__init__.py` as an empty file in this step too.)*
+*（本步骤同时创建空的 `tests/sources/__init__.py`。）*
 
 ---
 
-## Task 7: sources/rss.py — RSSSource
+## 任务 7：sources/rss.py - RSSSource
 
-**Files:**
-- Create: `tests/fixtures/sample_feed.xml`
-- Create: `src/podtranscribe/sources/rss.py`
-- Test: `tests/sources/test_rss.py`
+**文件：**
+- 创建：`tests/fixtures/sample_feed.xml`
+- 创建：`src/podtranscribe/sources/rss.py`
+- 测试：`tests/sources/test_rss.py`
 
-- [ ] **Step 1: Write the fixture feed**
+- [ ] **步骤 1：写 fixture feed**
 
 ```xml
 <!-- tests/fixtures/sample_feed.xml -->
@@ -628,7 +628,7 @@ git commit -m "feat: add Episode dataclass and SourceAdapter interface"
 </rss>
 ```
 
-- [ ] **Step 2: Write the failing test**
+- [ ] **步骤 2：写失败测试**
 
 ```python
 # tests/sources/test_rss.py
@@ -665,14 +665,14 @@ def test_download_episode_writes_file(tmp_path):
     mock_get.assert_called_once_with("https://example.com/ep1.mp3", stream=True, timeout=60)
 ```
 
-- [ ] **Step 3: Run test to verify it fails**
+- [ ] **步骤 3：运行测试确认失败**
 
 ```bash
 pytest tests/sources/test_rss.py -v
 ```
-Expected: FAIL with `ModuleNotFoundError`
+预期：FAIL，`ModuleNotFoundError`
 
-- [ ] **Step 4: Write minimal implementation**
+- [ ] **步骤 4：写最小实现**
 
 ```python
 # src/podtranscribe/sources/rss.py
@@ -690,7 +690,7 @@ class RSSSource(SourceAdapter):
 
     @classmethod
     def detect(cls, url: str) -> bool:
-        return True  # fallback source
+        return True  # 兜底源
 
     def _parse(self):
         return feedparser.parse(self.feed_url)
@@ -729,14 +729,14 @@ class RSSSource(SourceAdapter):
         return dest
 ```
 
-- [ ] **Step 5: Run test to verify it passes**
+- [ ] **步骤 5：运行测试确认通过**
 
 ```bash
 pytest tests/sources/test_rss.py -v
 ```
-Expected: PASS (3 tests)
+预期：PASS（3 个测试）
 
-- [ ] **Step 6: Commit**
+- [ ] **步骤 6：提交**
 
 ```bash
 git add tests/fixtures/sample_feed.xml src/podtranscribe/sources/rss.py tests/sources/test_rss.py
@@ -745,13 +745,13 @@ git commit -m "feat: add RSS source adapter"
 
 ---
 
-## Task 8: sources/apple.py — AppleSource (iTunes Lookup → RSS)
+## 任务 8：sources/apple.py - AppleSource（iTunes Lookup -> RSS）
 
-**Files:**
-- Create: `src/podtranscribe/sources/apple.py`
-- Test: `tests/sources/test_apple.py`
+**文件：**
+- 创建：`src/podtranscribe/sources/apple.py`
+- 测试：`tests/sources/test_apple.py`
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **步骤 1：写失败测试**
 
 ```python
 # tests/sources/test_apple.py
@@ -781,14 +781,14 @@ def test_apple_invalid_url_raises():
         AppleSource("https://example.com/not-apple")
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [ ] **步骤 2：运行测试确认失败**
 
 ```bash
 pytest tests/sources/test_apple.py -v
 ```
-Expected: FAIL with `ModuleNotFoundError`
+预期：FAIL，`ModuleNotFoundError`
 
-- [ ] **Step 3: Write minimal implementation**
+- [ ] **步骤 3：写最小实现**
 
 ```python
 # src/podtranscribe/sources/apple.py
@@ -800,8 +800,7 @@ ITUNES_LOOKUP = "https://itunes.apple.com/lookup"
 
 
 class AppleSource(RSSSource):
-    """Apple Podcasts: resolve the show's RSS feed via the iTunes Lookup API,
-    then behave as an RSS source."""
+    """Apple Podcasts：经 iTunes Lookup API 解析节目的 RSS，然后作为 RSS 源使用。"""
 
     platform = "apple"
 
@@ -823,14 +822,14 @@ class AppleSource(RSSSource):
         return "podcasts.apple.com" in url
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [ ] **步骤 4：运行测试确认通过**
 
 ```bash
 pytest tests/sources/test_apple.py -v
 ```
-Expected: PASS (3 tests)
+预期：PASS（3 个测试）
 
-- [ ] **Step 5: Commit**
+- [ ] **步骤 5：提交**
 
 ```bash
 git add src/podtranscribe/sources/apple.py tests/sources/test_apple.py
@@ -839,13 +838,13 @@ git commit -m "feat: add Apple source adapter (iTunes Lookup -> RSS)"
 
 ---
 
-## Task 9: sources registry — detect + get_source
+## 任务 9：sources 注册表 - detect + get_source
 
-**Files:**
-- Modify: `src/podtranscribe/sources/__init__.py`
-- Test: `tests/sources/test_registry.py`
+**文件：**
+- 修改：`src/podtranscribe/sources/__init__.py`
+- 测试：`tests/sources/test_registry.py`
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **步骤 1：写失败测试**
 
 ```python
 # tests/sources/test_registry.py
@@ -857,7 +856,7 @@ def test_registry_has_apple_and_rss():
     assert "rss" in slugs
 
 def test_get_source_apple_url(monkeypatch):
-    # avoid real network: stub AppleSource.__init__
+    # 避免真实网络：打桩 AppleSource.__init__
     from podtranscribe.sources import apple
     monkeypatch.setattr(apple.AppleSource, "__init__", lambda self, url: None)
     monkeypatch.setattr(apple.AppleSource, "feed_url", "f", raising=False)
@@ -870,14 +869,14 @@ def test_get_source_falls_back_to_rss():
     assert src.platform == "rss"
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [ ] **步骤 2：运行测试确认失败**
 
 ```bash
 pytest tests/sources/test_registry.py -v
 ```
-Expected: FAIL with `ImportError: cannot import name 'get_source'`
+预期：FAIL，`ImportError: cannot import name 'get_source'`
 
-- [ ] **Step 3: Write minimal implementation**
+- [ ] **步骤 3：写最小实现**
 
 ```python
 # src/podtranscribe/sources/__init__.py
@@ -885,7 +884,7 @@ from .base import SourceAdapter
 from .rss import RSSSource
 from .apple import AppleSource
 
-# Apple is checked first (specific); RSS is the fallback.
+# 先匹配 Apple（更具体）；RSS 作为兜底。
 SOURCES = [AppleSource, RSSSource]
 
 
@@ -893,18 +892,18 @@ def get_source(url: str) -> SourceAdapter:
     for cls in SOURCES:
         if cls.detect(url):
             return cls(url)
-    # RSSSource.detect always returns True, so this is unreachable in practice
+    # RSSSource.detect 恒为 True，所以这里实际到不了
     raise ValueError(f"No source adapter matched URL: {url}")
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [ ] **步骤 4：运行测试确认通过**
 
 ```bash
 pytest tests/sources/test_registry.py -v
 ```
-Expected: PASS (3 tests)
+预期：PASS（3 个测试）
 
-- [ ] **Step 5: Commit**
+- [ ] **步骤 5：提交**
 
 ```bash
 git add src/podtranscribe/sources/__init__.py tests/sources/test_registry.py
@@ -913,14 +912,14 @@ git commit -m "feat: add source registry with Apple-first, RSS-fallback detectio
 
 ---
 
-## Task 10: transcribers/base.py — Transcript and Transcriber
+## 任务 10：transcribers/base.py - Transcript 与 Transcriber
 
-**Files:**
-- Create: `src/podtranscribe/transcribers/__init__.py` (empty)
-- Create: `src/podtranscribe/transcribers/base.py`
-- Test: `tests/transcribers/test_base.py`
+**文件：**
+- 创建：`src/podtranscribe/transcribers/__init__.py`（空）
+- 创建：`src/podtranscribe/transcribers/base.py`
+- 测试：`tests/transcribers/test_base.py`
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **步骤 1：写失败测试**
 
 ```python
 # tests/transcribers/test_base.py
@@ -936,14 +935,14 @@ def test_transcriber_abstract():
         Transcriber()
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [ ] **步骤 2：运行测试确认失败**
 
 ```bash
 pytest tests/transcribers/test_base.py -v
 ```
-Expected: FAIL with `ModuleNotFoundError`
+预期：FAIL，`ModuleNotFoundError`
 
-- [ ] **Step 3: Write minimal implementation**
+- [ ] **步骤 3：写最小实现**
 
 ```python
 # src/podtranscribe/transcribers/base.py
@@ -970,31 +969,31 @@ class Transcriber(ABC):
 # src/podtranscribe/transcribers/__init__.py
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [ ] **步骤 4：运行测试确认通过**
 
 ```bash
 pytest tests/transcribers/test_base.py -v
 ```
-Expected: PASS (2 tests)
+预期：PASS（2 个测试）
 
-- [ ] **Step 5: Commit**
+- [ ] **步骤 5：提交**
 
 ```bash
 git add src/podtranscribe/transcribers/__init__.py src/podtranscribe/transcribers/base.py tests/transcribers/__init__.py tests/transcribers/test_base.py
 git commit -m "feat: add Transcript/Transcriber interface"
 ```
 
-*(Create `tests/transcribers/__init__.py` empty here too.)*
+*（本步骤同时创建空的 `tests/transcribers/__init__.py`。）*
 
 ---
 
-## Task 11: transcribers/faster_whisper.py — lazy import, mockable
+## 任务 11：transcribers/faster_whisper.py - 懒加载、可 mock
 
-**Files:**
-- Create: `src/podtranscribe/transcribers/faster_whisper.py`
-- Test: `tests/transcribers/test_faster_whisper.py`
+**文件：**
+- 创建：`src/podtranscribe/transcribers/faster_whisper.py`
+- 测试：`tests/transcribers/test_faster_whisper.py`
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **步骤 1：写失败测试**
 
 ```python
 # tests/transcribers/test_faster_whisper.py
@@ -1028,21 +1027,21 @@ def test_transcribe_returns_text_and_segments(tmp_path, monkeypatch):
     assert out.segments[0]["text"] == "hello"
 
 def test_lazy_import_only_when_transcribing(monkeypatch):
-    # constructing the transcriber must not import faster_whisper
+    # 构造 transcriber 时不应 import faster_whisper
     monkeypatch.delitem(sys.modules, "faster_whisper", raising=False)
     sys.modules.pop("faster_whisper", None)
     FasterWhisperTranscriber()
     assert "faster_whisper" not in sys.modules
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [ ] **步骤 2：运行测试确认失败**
 
 ```bash
 pytest tests/transcribers/test_faster_whisper.py -v
 ```
-Expected: FAIL with `ModuleNotFoundError`
+预期：FAIL，`ModuleNotFoundError`
 
-- [ ] **Step 3: Write minimal implementation**
+- [ ] **步骤 3：写最小实现**
 
 ```python
 # src/podtranscribe/transcribers/faster_whisper.py
@@ -1076,14 +1075,14 @@ class FasterWhisperTranscriber(Transcriber):
         return Transcript(text=" ".join(parts).strip(), segments=segs)
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [ ] **步骤 4：运行测试确认通过**
 
 ```bash
 pytest tests/transcribers/test_faster_whisper.py -v
 ```
-Expected: PASS (2 tests)
+预期：PASS（2 个测试）
 
-- [ ] **Step 5: Commit**
+- [ ] **步骤 5：提交**
 
 ```bash
 git add src/podtranscribe/transcribers/faster_whisper.py tests/transcribers/test_faster_whisper.py
@@ -1092,15 +1091,15 @@ git commit -m "feat: add faster-whisper transcriber with lazy import"
 
 ---
 
-## Task 12: runners/base.py + interactive_agent.py
+## 任务 12：runners/base.py + interactive_agent.py
 
-**Files:**
-- Create: `src/podtranscribe/runners/__init__.py` (empty)
-- Create: `src/podtranscribe/runners/base.py`
-- Create: `src/podtranscribe/runners/interactive_agent.py`
-- Test: `tests/runners/test_interactive_agent.py`
+**文件：**
+- 创建：`src/podtranscribe/runners/__init__.py`（空）
+- 创建：`src/podtranscribe/runners/base.py`
+- 创建：`src/podtranscribe/runners/interactive_agent.py`
+- 测试：`tests/runners/test_interactive_agent.py`
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **步骤 1：写失败测试**
 
 ```python
 # tests/runners/test_interactive_agent.py
@@ -1117,19 +1116,19 @@ def test_interactive_agent_name():
     assert r.name == "interactive-agent"
 
 def test_interactive_agent_run_returns_none(tmp_path):
-    # interactive-agent never produces a summary itself
+    # interactive-agent 自己不产出总结
     r = InteractiveAgentRunner()
     assert r.run("prompt") is None
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [ ] **步骤 2：运行测试确认失败**
 
 ```bash
 pytest tests/runners/test_interactive_agent.py -v
 ```
-Expected: FAIL with `ModuleNotFoundError`
+预期：FAIL，`ModuleNotFoundError`
 
-- [ ] **Step 3: Write minimal implementation**
+- [ ] **步骤 3：写最小实现**
 
 ```python
 # src/podtranscribe/runners/base.py
@@ -1150,8 +1149,8 @@ from .base import Runner
 
 
 class InteractiveAgentRunner(Runner):
-    """No-op runner: the host agent reads summary_request.md and writes summary.md itself.
-    The CLI never invokes a subprocess for this runner — it leaves summary_status=pending."""
+    """空操作 runner：宿主 agent 自己读 summary_request.md 并写 summary.md。
+    对此 runner，CLI 绝不调子进程，而是把 summary_status 留为 pending。"""
 
     name = "interactive-agent"
 
@@ -1163,34 +1162,34 @@ class InteractiveAgentRunner(Runner):
 # src/podtranscribe/runners/__init__.py
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [ ] **步骤 4：运行测试确认通过**
 
 ```bash
 pytest tests/runners/test_interactive_agent.py -v
 ```
-Expected: PASS (3 tests)
+预期：PASS（3 个测试）
 
-- [ ] **Step 5: Commit**
+- [ ] **步骤 5：提交**
 
 ```bash
 git add src/podtranscribe/runners/__init__.py src/podtranscribe/runners/base.py src/podtranscribe/runners/interactive_agent.py tests/runners/__init__.py tests/runners/test_interactive_agent.py
 git commit -m "feat: add Runner interface and interactive-agent runner"
 ```
 
-*(Create `tests/runners/__init__.py` empty here.)*
+*（本步骤同时创建空的 `tests/runners/__init__.py`。）*
 
 ---
 
-## Task 13: summary.py — classify + prepare_summary
+## 任务 13：summary.py - classify + prepare_summary
 
-**Files:**
-- Create: `templates/_meta.yaml`
-- Create: `templates/investment-finance.md`
-- Create: `templates/novel.md`
-- Create: `src/podtranscribe/summary.py`
-- Test: `tests/test_summary.py`
+**文件：**
+- 创建：`templates/_meta.yaml`
+- 创建：`templates/investment-finance.md`
+- 创建：`templates/novel.md`
+- 创建：`src/podtranscribe/summary.py`
+- 测试：`tests/test_summary.py`
 
-- [ ] **Step 1: Write the templates**
+- [ ] **步骤 1：写模板**
 
 ```yaml
 # templates/_meta.yaml
@@ -1229,7 +1228,7 @@ categories:
 约束：绝对不透露关键情节和结局。
 ```
 
-- [ ] **Step 2: Write the failing test**
+- [ ] **步骤 2：写失败测试**
 
 ```python
 # tests/test_summary.py
@@ -1260,14 +1259,14 @@ def test_prepare_summary_writes_request(tmp_path):
     assert "聊投资基金和复利" in content
 ```
 
-- [ ] **Step 3: Run test to verify it fails**
+- [ ] **步骤 3：运行测试确认失败**
 
 ```bash
 pytest tests/test_summary.py -v
 ```
-Expected: FAIL with `ModuleNotFoundError`
+预期：FAIL，`ModuleNotFoundError`
 
-- [ ] **Step 4: Write minimal implementation**
+- [ ] **步骤 4：写最小实现**
 
 ```python
 # src/podtranscribe/summary.py
@@ -1308,14 +1307,14 @@ def prepare_summary(episode_dir, transcript: Transcript, templates_dir, category
     return out, category
 ```
 
-- [ ] **Step 5: Run test to verify it passes**
+- [ ] **步骤 5：运行测试确认通过**
 
 ```bash
 pytest tests/test_summary.py -v
 ```
-Expected: PASS (3 tests)
+预期：PASS（3 个测试）
 
-- [ ] **Step 6: Commit**
+- [ ] **步骤 6：提交**
 
 ```bash
 git add templates/_meta.yaml templates/investment-finance.md templates/novel.md src/podtranscribe/summary.py tests/test_summary.py
@@ -1324,16 +1323,16 @@ git commit -m "feat: add summary classify + prepare_summary with 2 templates"
 
 ---
 
-## Task 14: summary.py — summarize (interactive-agent leaves pending)
+## 任务 14：summary.py - summarize（interactive-agent 留 pending）
 
-**Files:**
-- Modify: `src/podtranscribe/summary.py`
-- Test: `tests/test_summary.py` (append)
+**文件：**
+- 修改：`src/podtranscribe/summary.py`
+- 测试：`tests/test_summary.py`（追加）
 
-- [ ] **Step 1: Append failing tests**
+- [ ] **步骤 1：追加失败测试**
 
 ```python
-# append to tests/test_summary.py
+# 追加到 tests/test_summary.py
 from podtranscribe.summary import summarize, SummarizeResult
 from pathlib import Path
 
@@ -1363,17 +1362,17 @@ def test_summarize_unknown_runner_not_implemented(tmp_path):
         summarize(tmp_path, runner_name="claude-cli")
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [ ] **步骤 2：运行测试确认失败**
 
 ```bash
 pytest tests/test_summary.py -v
 ```
-Expected: FAIL with `ImportError: cannot import name 'summarize'`
+预期：FAIL，`ImportError: cannot import name 'summarize'`
 
-- [ ] **Step 3: Append implementation**
+- [ ] **步骤 3：追加实现**
 
 ```python
-# append to src/podtranscribe/summary.py
+# 追加到 src/podtranscribe/summary.py
 from dataclasses import dataclass
 
 
@@ -1394,18 +1393,18 @@ def summarize(episode_dir, runner_name: str | None) -> SummarizeResult:
             summary_path=None,
             message=f"summary pending at {req}; read it and write summary.md (interactive-agent runner).",
         )
-    # Subprocess/API runners are added in Plan 4.
+    # 子进程/API runner 在 Plan 4 加。
     raise NotImplementedError(f"runner '{runner_name}' not implemented in MVP (Plan 1).")
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [ ] **步骤 4：运行测试确认通过**
 
 ```bash
 pytest tests/test_summary.py -v
 ```
-Expected: PASS (7 tests)
+预期：PASS（7 个测试）
 
-- [ ] **Step 5: Commit**
+- [ ] **步骤 5：提交**
 
 ```bash
 git add src/podtranscribe/summary.py tests/test_summary.py
@@ -1414,13 +1413,13 @@ git commit -m "feat: add summarize orchestration (interactive-agent leaves pendi
 
 ---
 
-## Task 15: cli.py — download, transcribe, prepare-summary, summarize, process
+## 任务 15：cli.py - download、transcribe、prepare-summary、summarize、process
 
-**Files:**
-- Create: `src/podtranscribe/cli.py`
-- Test: `tests/test_cli.py`
+**文件：**
+- 创建：`src/podtranscribe/cli.py`
+- 测试：`tests/test_cli.py`
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **步骤 1：写失败测试**
 
 ```python
 # tests/test_cli.py
@@ -1450,7 +1449,7 @@ def test_download_command(monkeypatch, tmp_path):
 
 def test_prepare_summary_command_after_transcript(tmp_path, monkeypatch):
     cfg = _config_file(tmp_path)
-    # fake a transcript by running download then writing transcript.md manually
+    # 下载后手动写一份 transcript.md，模拟转写产物
     resp = MagicMock(); resp.iter_content.return_value = [b"audio"]; resp.raise_for_status = MagicMock()
     with patch("podtranscribe.sources.rss.requests.get", return_value=resp):
         cli.run(["download", str(FEED), "--config", str(cfg)])
@@ -1481,19 +1480,19 @@ def test_process_command_runs_pipeline_without_faking_summary(tmp_path, monkeypa
          patch("podtranscribe.transcribers.faster_whisper.FasterWhisperTranscriber.transcribe", return_value=fake_transcript):
         rc = cli.run(["process", str(FEED), "--config", str(cfg)])
     assert rc == 0
-    # summary must be pending, not faked
+    # 总结必须是 pending，不能假装完成
     assert not list((tmp_path / "data").rglob("summary.md"))
     assert list((tmp_path / "data").rglob("summary_request.md"))
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [ ] **步骤 2：运行测试确认失败**
 
 ```bash
 pytest tests/test_cli.py -v
 ```
-Expected: FAIL with `ModuleNotFoundError: No module named 'podtranscribe.cli'`
+预期：FAIL，`ModuleNotFoundError: No module named 'podtranscribe.cli'`
 
-- [ ] **Step 3: Write minimal implementation**
+- [ ] **步骤 3：写最小实现**
 
 ```python
 # src/podtranscribe/cli.py
@@ -1619,22 +1618,22 @@ def main():
     sys.exit(run())
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [ ] **步骤 4：运行测试确认通过**
 
 ```bash
 pytest tests/test_cli.py -v
 ```
-Expected: PASS (4 tests)
+预期：PASS（4 个测试）
 
-- [ ] **Step 5: Smoke-test the CLI manually**
+- [ ] **步骤 5：手动冒烟测试 CLI**
 
 ```bash
 podtranscribe --help
 podtranscribe download --help
 ```
-Expected: help text prints without error.
+预期：帮助文本正常打印，无报错。
 
-- [ ] **Step 6: Commit**
+- [ ] **步骤 6：提交**
 
 ```bash
 git add src/podtranscribe/cli.py tests/test_cli.py
@@ -1643,13 +1642,13 @@ git commit -m "feat: add CLI (download/transcribe/prepare-summary/summarize/proc
 
 ---
 
-## Task 16: Integration test against a real public RSS feed
+## 任务 16：真实公开 RSS 的集成测试
 
-**Files:**
-- Create: `tests/integration/__init__.py` (empty)
-- Create: `tests/integration/test_rss_real.py`
+**文件：**
+- 创建：`tests/integration/__init__.py`（空）
+- 创建：`tests/integration/test_rss_real.py`
 
-- [ ] **Step 1: Write the integration test (network-gated)**
+- [ ] **步骤 1：写集成测试（受网络开关控制）**
 
 ```python
 # tests/integration/test_rss_real.py
@@ -1657,7 +1656,7 @@ import os
 import pytest
 from podtranscribe.sources.rss import RSSSource
 
-# A stable, public podcast RSS feed for integration testing.
+# 用于集成测试的稳定公开播客 RSS。
 REAL_FEED = "https://feeds.npr.org/500005/podcast.xml"
 
 
@@ -1669,21 +1668,21 @@ def test_real_rss_lists_episodes():
     assert all(e.enclosure_url.startswith("http") for e in eps)
 ```
 
-- [ ] **Step 2: Run unit suite (integration skipped by default)**
+- [ ] **步骤 2：跑单测套件（集成测试默认跳过）**
 
 ```bash
 pytest -v
 ```
-Expected: all non-integration tests PASS; the integration test SKIPPED.
+预期：所有非集成测试 PASS；集成测试 SKIPPED。
 
-- [ ] **Step 3: Run the integration test explicitly (optional, needs network)**
+- [ ] **步骤 3：显式跑集成测试（可选，需联网）**
 
 ```bash
 RUN_INTEGRATION=1 pytest tests/integration/test_rss_real.py -v
 ```
-Expected: PASS (lists episodes from the real feed).
+预期：PASS（从真实 feed 拉到单集列表）。
 
-- [ ] **Step 4: Commit**
+- [ ] **步骤 4：提交**
 
 ```bash
 git add tests/integration/__init__.py tests/integration/test_rss_real.py
@@ -1692,54 +1691,54 @@ git commit -m "test: add real-RSS integration test (network-gated)"
 
 ---
 
-## Task 17: README stub + conftest
+## 任务 17：README 桩 + conftest
 
-**Files:**
-- Create: `README.md`
-- Create: `tests/conftest.py`
+**文件：**
+- 创建：`README.md`
+- 创建：`tests/conftest.py`
 
-- [ ] **Step 1: Write `README.md` (thin, human-facing)**
+- [ ] **步骤 1：写 `README.md`（薄、面向人类）**
 
-```markdown
+````markdown
 # PodTranscribe
 
-Agent-agnostic podcast transcribe + summarize skill. Give it a podcast link (RSS / Apple Podcasts) → download → transcribe → summarize.
+Agent 无关的播客转写 + 总结 skill。给一个播客链接（RSS / Apple Podcasts）-> 下载 -> 转写 -> 总结。
 
-> **Boundary:** This README is for humans/GitHub. An agent executing the skill reads only `SKILL.md` (added in Plan 4) — this README is not required reading for the agent.
+> **边界：** 本 README 面向人类和 GitHub。执行 skill 的 agent 只读 `SKILL.md`（Plan 4 加）--本 README 不要求 agent 读。
 
-## Install (Plan 1 MVP)
+## 安装（Plan 1 MVP）
 
 ```bash
 pip install -e ".[faster]"
 ```
 
-## Usage
+## 用法
 
 ```bash
-# Full on-demand pipeline (download + transcribe + prepare summary request).
-# With the interactive-agent runner, the summary is left pending for the host agent to write.
-podtranscribe process <rss-or-apple-url> --config config/config.example.yaml
+# 完整按需流水线（下载 + 转写 + 生成总结请求包）。
+# 用 interactive-agent runner 时，总结留为 pending，由宿主 agent 来写。
+podtranscribe process <rss-或-apple-url> --config config/config.example.yaml
 
-# Steps individually:
+# 也可分步：
 podtranscribe download <url> --config <cfg>
 podtranscribe transcribe <episode-dir> --config <cfg>
 podtranscribe prepare-summary <episode-dir> --config <cfg>
 podtranscribe summarize <episode-dir> --config <cfg>
 ```
 
-## Tests
+## 测试
 
 ```bash
-pytest -v                       # unit tests (no network)
-RUN_INTEGRATION=1 pytest -v     # includes real-RSS integration test
+pytest -v                       # 单测（无网络）
+RUN_INTEGRATION=1 pytest -v     # 含真实 RSS 集成测试
 ```
 
-## Status
+## 状态
 
-Plan 1 (MVP) of 4. Subscriptions/scheduling, long-transcript chunking, extra backends, 小宇宙, and open-source packaging come in later plans. See `docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md`.
-```
+4 个计划中的 Plan 1（MVP）。订阅/调度、长逐字稿分块、更多 backend、小宇宙、开源打包在后续计划。见 `docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md`。
+````
 
-- [ ] **Step 2: Write `tests/conftest.py`**
+- [ ] **步骤 2：写 `tests/conftest.py`**
 
 ```python
 # tests/conftest.py
@@ -1751,14 +1750,14 @@ def tmp_data_dir(tmp_path):
     return tmp_path / "data"
 ```
 
-- [ ] **Step 3: Run the full suite**
+- [ ] **步骤 3：跑完整测试套件**
 
 ```bash
 pytest -v
 ```
-Expected: all tests PASS (integration SKIPPED).
+预期：所有测试 PASS（集成测试 SKIPPED）。
 
-- [ ] **Step 4: Commit**
+- [ ] **步骤 4：提交**
 
 ```bash
 git add README.md tests/conftest.py
@@ -1767,13 +1766,13 @@ git commit -m "docs: add README stub and conftest"
 
 ---
 
-## Plan 1 Complete — Checklist
+## Plan 1 完成 - 检查清单
 
-After all tasks:
-- [ ] `pytest -v` passes (integration skipped)
-- [ ] `podtranscribe process <rss-url>` downloads audio, writes transcript.md + summary_request.md, leaves summary pending (no fake summary.md)
-- [ ] `podtranscribe process <apple-url>` resolves via iTunes Lookup and behaves identically
-- [ ] manifest.json records per-episode download stage as succeeded
-- [ ] No `summary.md` is written by the CLI with the interactive-agent runner (pending only)
+全部任务完成后：
+- [ ] `pytest -v` 通过（集成测试跳过）
+- [ ] `podtranscribe process <rss-url>` 下载音频、写出 transcript.md + summary_request.md，总结留 pending（不伪造 summary.md）
+- [ ] `podtranscribe process <apple-url>` 经 iTunes Lookup 解析后行为一致
+- [ ] manifest.json 把每个单集的 download 阶段记为 succeeded
+- [ ] 用 interactive-agent runner 时 CLI 不写 `summary.md`（只 pending）
 
-**What Plan 1 does NOT include (deferred):** subscriptions/scheduling (Plan 2), long-transcript map-reduce chunking (Plan 3), mlx/whisperx/openai/aliyun backends + guided installer (Plan 3), 小宇宙 adapter + claude-cli/openai-api/custom-command runners + SKILL.md/agents/openai.yaml packaging (Plan 4).
+**Plan 1 不包含（推迟）：** 订阅/调度（Plan 2）、长逐字稿 map-reduce 分块（Plan 3）、mlx/whisperx/openai/aliyun backend + 引导安装器（Plan 3）、小宇宙 adapter + claude-cli/openai-api/custom-command runner + SKILL.md/agents/openai.yaml 打包（Plan 4）。
