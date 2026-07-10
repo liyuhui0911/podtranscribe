@@ -135,6 +135,9 @@ def cmd_process(args, cfg: Config) -> int:
     for ep in episodes:
         d = _episode_dir_for(cfg, ep)
         args.episode_dir = str(d)
+        if (d / "summary.md").exists():
+            print(f"skip (already summarized): {d}")
+            continue
         if not (d / "transcript.md").exists():
             rc = cmd_transcribe(args, cfg)
             if rc != 0:

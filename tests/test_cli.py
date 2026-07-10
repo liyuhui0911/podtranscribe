@@ -122,3 +122,26 @@ def test_positive_int_validates():
         _positive_int("0")
     with pytest.raises(argparse.ArgumentTypeError):
         _positive_int("-2")
+
+
+def test_process_skips_already_summarized(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    resp = MagicMock(); resp.iter_content.return_value = [b"audio"]; resp.raise_for_status = MagicMock()
+    with patch("podtranscribe.sources.rss.requests.get", return_value=resp):
+        cli.run(["download", str(FEED), "--config", str(cfg)])
+    audio = next((tmp_path / "data").rglob("audio.*"))
+    ep_dir = audio.parent
+    # 模拟 agent 已写 summary.md 并 complete-summary
+    (ep_dir / "summary.md").write_text("已完成总结", encoding="utf-8")
+    cli.run(["complete-summary", str(ep_dir), "--config", str(cfg)])
+    # 跑 process：应跳过这集（summary.md 已存在）
+    calls = []
+    monkeypatch.setattr(cli, "cmd_transcribe", lambda args, cfg: calls.append("t") or 0)
+    monkeypatch.setattr(cli, "cmd_prepare_summary", lambda args, cfg: calls.append("p") or 0)
+    monkeypatch.setattr(cli, "cmd_summarize", lambda args, cfg: calls.append("s") or 0)
+    rc = cli.run(["process", str(FEED), "--config", str(cfg)])
+    assert rc == 0
+    assert calls == []  # 跳过，没调 transcribe/prepare_summary/summarize
+    # manifest summary 仍是 succeeded（没被重置为 pending）
+    ep = manifest.get_episode(tmp_path / "data" / "manifest.json", _episode_key())
+    assert ep["stages"]["summary"]["status"] == "succeeded"
