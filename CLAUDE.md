@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 仓库根目录**就是** skill 根目录。skill 由 `SKILL.md`（薄指引）+ Python 脚本组成；运行时数据、venv、模型缓存都在仓库外（见下文）。**不绑定 Claude**：总结由可配置的 LLM runner 完成，Claude / Codex / 直接 API / 自定义命令都只是可选 runner。任何能跑 shell 命令 + 读写文件的 agent 平台（含国产平台如 Coze/Dify/扣子）都能用；每个平台一份薄入口文件（`SKILL.md` / `AGENTS.md` / `agents/openai.yaml` / `platform/generic-system-prompt.md`），加平台不改代码。
 
-**状态：实现前。** 权威设计见 [docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)（v4）--动手实现前先读它。目前还没有 build/lint/test 工具。
+**状态：实现前（Plan 1 待执行）。** 权威设计见 [spec v4](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)；实现计划见 [Plan 1](docs/superpowers/plans/2026-07-10-podtranscribe-mvp-pipeline.md)。构建/测试命令见下文「构建与测试」。
 
 ## 通用编码规则
 
@@ -47,6 +47,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 入口 `scripts/podtranscribe.py`（子命令）：`process`、`download`、`transcribe`、`prepare-summary`、`summarize`、`subscribe add|list|remove`、`check`、`install [--extra X]`、`install-scheduler`。完整表见 spec §3。
 
 `install` 用 `pyproject.toml` extras 拆分，默认只装 core。安装时让用户选 **API / 本地 / 两者**，本地**按平台只装一个引擎**（macOS->mlx-whisper，Linux->faster-whisper），不批量装；WhisperX 仅在要说话人分离时才装。venv 在 `cache_dir` 不进仓库；模型下到可配 `model_cache_dir`；每个装了的 backend 跑 smoke test。API backend 缺 key -> 明确报错，**不静默降级**。
+
+## 构建与测试
+
+> Plan 1 实现后可用；当前仓库尚无代码（仅 spec + plan）。
+
+- 开发安装：`pip install -e ".[dev]"`（核心 + 测试依赖；真实转写加 `,faster`）
+- 跑全部单测：`pytest -v`（无网络）
+- 跑单个测试：`pytest tests/path/test_x.py::test_name -v`
+- 含真实 RSS 集成测试：`RUN_INTEGRATION=1 pytest -v`
 
 ## 关键约定/不变式
 
