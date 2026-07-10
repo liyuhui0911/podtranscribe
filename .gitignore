@@ -7,6 +7,8 @@ __pycache__/
 *.egg-info/
 .venv/
 venv/
+dist/
+build/
 
 # Runtime data / venv / model cache default to outside the repo
 # (~/.Podcasts, ~/.cache/podtranscribe); ignore if someone configures them inside.

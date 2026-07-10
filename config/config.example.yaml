@@ -1,0 +1,12 @@
+# PodTranscribe 配置 - 复制到 <data_dir>/config.yaml 后修改。
+data_dir: ~/Podcasts
+cache_dir: ~/.cache/podtranscribe
+model_cache_dir: ~/.cache/podtranscribe/models
+default_backend: faster-whisper
+whisper_model_size: small        # small/base/medium/large-v3；真实高质量用 large-v3
+runner: interactive-agent
+delete_audio_after: false
+notify: true
+api_keys:
+  openai: ""
+  aliyun: ""
