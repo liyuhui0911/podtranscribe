@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>测试排序</title>
+    <link>https://example.com/podcast</link>
+    <item>
+      <guid>old-ep</guid>
+      <title>旧一期</title>
+      <pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate>
+      <enclosure url="https://example.com/old.mp3" length="1000" type="audio/mpeg"/>
+    </item>
+    <item>
+      <guid>new-ep</guid>
+      <title>新一期</title>
+      <pubDate>Fri, 01 Jan 2026 00:00:00 GMT</pubDate>
+      <enclosure url="https://example.com/new.mp3" length="1000" type="audio/mpeg"/>
+    </item>
+  </channel>
+</rss>

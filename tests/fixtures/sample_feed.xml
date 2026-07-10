@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>大方谈钱</title>
+    <link>https://example.com/podcast</link>
+    <item>
+      <guid>ep-001</guid>
+      <title>第1期：钱</title>
+      <pubDate>Mon, 01 Jan 2026 00:00:00 GMT</pubDate>
+      <enclosure url="https://example.com/ep1.mp3" length="1000" type="audio/mpeg"/>
+    </item>
+  </channel>
+</rss>
