@@ -1,0 +1,178 @@
+# src/podtranscribe/cli.py
+import argparse
+import sys
+from pathlib import Path
+
+from .config import load_config, Config
+from .paths import slugify, episode_dir, episode_slug
+from . import manifest
+from . import utils
+from .sources import get_source
+from .transcribers.faster_whisper import FasterWhisperTranscriber
+from .transcribers.base import Transcript
+from . import summary
+
+
+def _audio_ext(url: str) -> str:
+    for ext in (".mp3", ".m4a", ".wav", ".aac", ".ogg"):
+        if ext in url.lower():
+            return ext
+    return ".mp3"
+
+
+def _episode_dir_for(cfg: Config, episode) -> Path:
+    return episode_dir(cfg.data_dir, slugify(episode.podcast_title), episode_slug(episode))
+
+
+def _manifest_path(cfg: Config) -> Path:
+    return cfg.data_dir / "manifest.json"
+
+
+def _select_episodes(episodes, args) -> list:
+    # 默认/--latest：最新一集（list_episodes 已按发布时间降序排）
+    if getattr(args, "all", False):
+        return episodes
+    if getattr(args, "limit", None):
+        return episodes[: args.limit]
+    return episodes[:1]
+
+
+def _positive_int(v) -> int:
+    iv = int(v)
+    if iv < 1:
+        raise argparse.ArgumentTypeError(f"{v} must be >= 1")
+    return iv
+
+
+def _add_selection_flags(sub):
+    grp = sub.add_mutually_exclusive_group()
+    grp.add_argument("--latest", action="store_true", help="只处理最新一集（默认）")
+    grp.add_argument("--limit", type=_positive_int, help="处理最近 N 集（N>=1）")
+    grp.add_argument("--all", action="store_true", help="处理全部单集")
+
+
+def cmd_download(args, cfg: Config) -> int:
+    src = get_source(args.url)
+    meta = src.fetch_podcast_meta()
+    episodes = _select_episodes(src.list_episodes(), args)
+    if not episodes:
+        print("No episodes found."); return 1
+    mp = _manifest_path(cfg)
+    for ep in episodes:
+        d = _episode_dir_for(cfg, ep)
+        d.mkdir(parents=True, exist_ok=True)
+        audio = d / ("audio" + _audio_ext(ep.enclosure_url))
+        if not audio.exists():
+            src.download_episode(ep, audio)
+        key = manifest.episode_key(src.platform, meta.get("feed_url", ep.podcast_id), ep.guid)
+        manifest.upsert_episode(mp, key, {
+            "podcast": {"platform": src.platform, "title": ep.podcast_title},
+            "episode": {"guid": ep.guid, "title": ep.title, "enclosure_url": ep.enclosure_url,
+                        "published_at": ep.published_at},
+        })
+        manifest.set_stage(mp, key, "download", "succeeded")
+        utils.write_episode_meta(d, {
+            "manifest_key": key,
+            "podcast": {"platform": src.platform, "title": ep.podcast_title},
+            "episode": {"guid": ep.guid, "title": ep.title, "enclosure_url": ep.enclosure_url},
+            "audio": audio.name,
+        })
+        print(f"downloaded: {audio}")
+    return 0
+
+
+def cmd_transcribe(args, cfg: Config) -> int:
+    ep_dir = Path(args.episode_dir)
+    emeta = utils.read_episode_meta(ep_dir)
+    audio = next((f for f in ep_dir.iterdir() if f.name.startswith("audio")), None)
+    if not audio:
+        print("No audio file in episode dir."); return 1
+    transcriber = FasterWhisperTranscriber(model_size=cfg.whisper_model_size)
+    t = transcriber.transcribe(audio)
+    (ep_dir / "transcript.md").write_text(t.text, encoding="utf-8")
+    manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "transcribe", "succeeded")
+    print(f"transcribed: {ep_dir / 'transcript.md'}")
+    return 0
+
+
+def cmd_prepare_summary(args, cfg: Config) -> int:
+    ep_dir = Path(args.episode_dir)
+    emeta = utils.read_episode_meta(ep_dir)
+    text = (ep_dir / "transcript.md").read_text(encoding="utf-8")
+    out, category = summary.prepare_summary(ep_dir, Transcript(text=text, segments=[]), getattr(args, "category", None))
+    manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "summary", "pending")
+    print(f"summary_request: {out} (category={category})")
+    return 0
+
+
+def cmd_summarize(args, cfg: Config) -> int:
+    ep_dir = Path(args.episode_dir)
+    emeta = utils.read_episode_meta(ep_dir)
+    result = summary.summarize(ep_dir, cfg.runner)
+    if result.status == "pending":
+        manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "summary", "pending")
+    print(result.message)
+    return 0
+
+
+def cmd_complete_summary(args, cfg: Config) -> int:
+    ep_dir = Path(args.episode_dir)
+    summary_md = ep_dir / "summary.md"
+    if not summary_md.exists():
+        print(f"No summary.md at {summary_md}; write it first."); return 1
+    emeta = utils.read_episode_meta(ep_dir)
+    manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "summary", "succeeded")
+    print(f"summary marked succeeded: {summary_md}")
+    return 0
+
+
+def cmd_process(args, cfg: Config) -> int:
+    rc = cmd_download(args, cfg)
+    if rc != 0:
+        return rc
+    src = get_source(args.url)
+    episodes = _select_episodes(src.list_episodes(), args)
+    for ep in episodes:
+        d = _episode_dir_for(cfg, ep)
+        args.episode_dir = str(d)
+        if not (d / "transcript.md").exists():
+            rc = cmd_transcribe(args, cfg)
+            if rc != 0:
+                return rc
+        rc = cmd_prepare_summary(args, cfg)
+        if rc != 0:
+            return rc
+        rc = cmd_summarize(args, cfg)
+        if rc != 0:
+            return rc
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="podtranscribe")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    # --config 经 parent parser 挂到每个子命令，支持 `download <url> --config <cfg>`
+    parent = argparse.ArgumentParser(add_help=False)
+    parent.add_argument("--config", default=None)
+
+    d = sub.add_parser("download", parents=[parent]); d.add_argument("url"); _add_selection_flags(d); d.set_defaults(func=cmd_download)
+    t = sub.add_parser("transcribe", parents=[parent]); t.add_argument("episode_dir"); t.set_defaults(func=cmd_transcribe)
+    ps = sub.add_parser("prepare-summary", parents=[parent]); ps.add_argument("episode_dir"); ps.add_argument("--category", default=None); ps.set_defaults(func=cmd_prepare_summary)
+    s = sub.add_parser("summarize", parents=[parent]); s.add_argument("episode_dir"); s.set_defaults(func=cmd_summarize)
+    cs = sub.add_parser("complete-summary", parents=[parent]); cs.add_argument("episode_dir"); cs.set_defaults(func=cmd_complete_summary)
+    pr = sub.add_parser("process", parents=[parent]); pr.add_argument("url"); _add_selection_flags(pr); pr.set_defaults(func=cmd_process)
+    return p
+
+
+def run(argv=None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    cfg_path = Path(args.config) if args.config else Path("~/Podcasts/config.yaml").expanduser()
+    cfg = load_config(cfg_path)
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    return args.func(args, cfg)
+
+
+def main():
+    sys.exit(run())

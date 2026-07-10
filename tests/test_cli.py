@@ -1,0 +1,124 @@
+# tests/test_cli.py
+import json
+from pathlib import Path
+from unittest.mock import patch, MagicMock
+from podtranscribe import cli, manifest
+
+FEED = Path(__file__).parent / "fixtures" / "sample_feed.xml"
+
+
+def _config_file(tmp_path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"data_dir: {tmp_path / 'data'}\ndefault_backend: faster-whisper\nwhisper_model_size: small\nrunner: interactive-agent\n", encoding="utf-8")
+    return cfg
+
+
+def _episode_key():
+    return manifest.episode_key("rss", str(FEED), "ep-001")
+
+
+def test_download_command_default_latest(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    resp = MagicMock(); resp.iter_content.return_value = [b"audio"]; resp.raise_for_status = MagicMock()
+    with patch("podtranscribe.sources.rss.requests.get", return_value=resp):
+        rc = cli.run(["download", str(FEED), "--config", str(cfg)])
+    assert rc == 0
+    audios = list((tmp_path / "data").rglob("*.mp3"))
+    assert len(audios) == 1 and audios[0].read_bytes() == b"audio"
+    # episode.json 与 manifest download 阶段已写
+    assert list((tmp_path / "data").rglob("episode.json"))
+    ep = manifest.get_episode(tmp_path / "data" / "manifest.json", _episode_key())
+    assert ep["stages"]["download"]["status"] == "succeeded"
+
+
+def test_download_all_flag(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    resp = MagicMock(); resp.iter_content.return_value = [b"audio"]; resp.raise_for_status = MagicMock()
+    with patch("podtranscribe.sources.rss.requests.get", return_value=resp):
+        rc = cli.run(["download", str(FEED), "--all", "--config", str(cfg)])
+    assert rc == 0
+    # fixture 只有 1 集，--all 也是 1 集
+    assert len(list((tmp_path / "data").rglob("*.mp3"))) == 1
+
+
+def test_prepare_summary_command_after_transcript(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    resp = MagicMock(); resp.iter_content.return_value = [b"audio"]; resp.raise_for_status = MagicMock()
+    with patch("podtranscribe.sources.rss.requests.get", return_value=resp):
+        cli.run(["download", str(FEED), "--config", str(cfg)])
+    audio = next((tmp_path / "data").rglob("audio.*"))
+    ep_dir = audio.parent
+    (ep_dir / "transcript.md").write_text("聊投资基金和复利", encoding="utf-8")
+    rc = cli.run(["prepare-summary", str(ep_dir), "--config", str(cfg)])
+    assert rc == 0
+    assert (ep_dir / "summary_request.md").exists()
+    ep = manifest.get_episode(tmp_path / "data" / "manifest.json", _episode_key())
+    assert ep["stages"]["summary"]["status"] == "pending"
+
+
+def test_summarize_command_leaves_pending(tmp_path):
+    cfg = _config_file(tmp_path)
+    ep_dir = tmp_path / "data" / "p" / "e"; ep_dir.mkdir(parents=True)
+    (ep_dir / "summary_request.md").write_text("prompt", encoding="utf-8")
+    (ep_dir / "episode.json").write_text(json.dumps({"manifest_key": "rss:p:e"}), encoding="utf-8")
+    rc = cli.run(["summarize", str(ep_dir), "--config", str(cfg)])
+    assert rc == 0
+    assert not (ep_dir / "summary.md").exists()
+
+
+def test_process_command_runs_pipeline_and_records_stages(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    resp = MagicMock(); resp.iter_content.return_value = [b"audio"]; resp.raise_for_status = MagicMock()
+    fake_transcript = MagicMock()
+    fake_transcript.text = "聊投资基金和复利"
+    fake_transcript.segments = []
+    with patch("podtranscribe.sources.rss.requests.get", return_value=resp), \
+         patch("podtranscribe.transcribers.faster_whisper.FasterWhisperTranscriber.transcribe", return_value=fake_transcript):
+        rc = cli.run(["process", str(FEED), "--config", str(cfg)])
+    assert rc == 0
+    # 总结必须 pending，不能假装完成
+    assert not list((tmp_path / "data").rglob("summary.md"))
+    assert list((tmp_path / "data").rglob("summary_request.md"))
+    ep = manifest.get_episode(tmp_path / "data" / "manifest.json", _episode_key())
+    assert ep["stages"]["download"]["status"] == "succeeded"
+    assert ep["stages"]["transcribe"]["status"] == "succeeded"
+    assert ep["stages"]["summary"]["status"] == "pending"
+
+
+def test_complete_summary_marks_succeeded(tmp_path):
+    cfg = _config_file(tmp_path)
+    ep_dir = tmp_path / "data" / "p" / "e"; ep_dir.mkdir(parents=True)
+    (ep_dir / "summary.md").write_text("总结内容", encoding="utf-8")
+    (ep_dir / "episode.json").write_text(json.dumps({"manifest_key": "rss:p:e"}), encoding="utf-8")
+    rc = cli.run(["complete-summary", str(ep_dir), "--config", str(cfg)])
+    assert rc == 0
+    ep = manifest.get_episode(tmp_path / "data" / "manifest.json", "rss:p:e")
+    assert ep["stages"]["summary"]["status"] == "succeeded"
+
+
+def test_complete_summary_without_summary_md_returns_1(tmp_path):
+    cfg = _config_file(tmp_path)
+    ep_dir = tmp_path / "data" / "p" / "e"; ep_dir.mkdir(parents=True)
+    (ep_dir / "episode.json").write_text(json.dumps({"manifest_key": "rss:p:e"}), encoding="utf-8")
+    rc = cli.run(["complete-summary", str(ep_dir), "--config", str(cfg)])
+    assert rc == 1
+
+
+def test_process_stops_on_download_failure(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    monkeypatch.setattr(cli, "cmd_download", lambda args, cfg: 1)
+    transcribed = []
+    monkeypatch.setattr(cli, "cmd_transcribe", lambda args, cfg: transcribed.append(1) or 0)
+    rc = cli.run(["process", str(FEED), "--config", str(cfg)])
+    assert rc != 0
+    assert transcribed == []  # 下载失败后不再转写
+
+
+def test_positive_int_validates():
+    import argparse, pytest
+    from podtranscribe.cli import _positive_int
+    assert _positive_int("3") == 3
+    with pytest.raises(argparse.ArgumentTypeError):
+        _positive_int("0")
+    with pytest.raises(argparse.ArgumentTypeError):
+        _positive_int("-2")
