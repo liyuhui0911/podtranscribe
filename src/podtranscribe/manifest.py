@@ -41,3 +41,27 @@ def file_lock(lock_path):
     finally:
         fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
         fh.close()
+
+
+def upsert_episode(manifest_path, key: str, episode_meta: dict) -> None:
+    lock = Path(manifest_path).with_name("manifest.lock")
+    with file_lock(lock):
+        data = load(manifest_path)
+        ep = data["episodes"].setdefault(key, {})
+        ep.update(episode_meta)
+        ep.setdefault("stages", {})
+        save(manifest_path, data)
+
+
+def set_stage(manifest_path, key: str, stage: str, status: str, error: str | None = None) -> None:
+    lock = Path(manifest_path).with_name("manifest.lock")
+    with file_lock(lock):
+        data = load(manifest_path)
+        ep = data["episodes"].setdefault(key, {"stages": {}})
+        ep.setdefault("stages", {})[stage] = {"status": status, "error": error}
+        save(manifest_path, data)
+
+
+def get_episode(manifest_path, key: str):
+    data = load(manifest_path)
+    return data["episodes"].get(key)
