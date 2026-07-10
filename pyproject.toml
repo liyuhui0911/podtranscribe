@@ -31,3 +31,4 @@ podtranscribe = ["templates/*.yaml", "templates/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
