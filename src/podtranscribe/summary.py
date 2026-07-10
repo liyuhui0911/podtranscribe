@@ -1,0 +1,43 @@
+# src/podtranscribe/summary.py
+from pathlib import Path
+from importlib.resources import files
+import yaml
+from .transcribers.base import Transcript
+
+_TEMPLATES = files("podtranscribe") / "templates"
+
+
+def load_meta() -> dict:
+    return yaml.safe_load((_TEMPLATES / "_meta.yaml").read_text(encoding="utf-8"))
+
+
+def classify(transcript_text: str, meta: dict) -> str:
+    text = transcript_text.lower()
+    best, best_score = None, -1
+    for cat in meta["categories"]:
+        if cat["slug"] == "general":
+            continue  # 通用是兜底，不参与关键词打分
+        score = sum(1 for kw in cat.get("classifier_hint", []) if kw.lower() in text)
+        if score > best_score:
+            best, best_score = cat["slug"], score
+    if best is None or best_score == 0:
+        return "general"
+    return best
+
+
+def prepare_summary(episode_dir, transcript: Transcript, category: str | None = None):
+    meta = load_meta()
+    if category is None:
+        category = classify(transcript.text, meta)
+    cat = next(c for c in meta["categories"] if c["slug"] == category)
+    template = (_TEMPLATES / cat["template_file"]).read_text(encoding="utf-8")
+    prompt = (
+        f"{template}\n\n"
+        f"【字数要求】{cat['word_range']}\n"
+        f"【类别】{cat['display_name']}\n\n"
+        f"【逐字稿】\n{transcript.text}\n"
+    )
+    out = Path(episode_dir) / "summary_request.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(prompt, encoding="utf-8")
+    return out, category

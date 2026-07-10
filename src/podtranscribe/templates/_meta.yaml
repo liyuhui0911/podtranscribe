@@ -1,0 +1,17 @@
+# src/podtranscribe/templates/_meta.yaml
+categories:
+  - slug: investment-finance
+    display_name: 投资/理财
+    word_range: 600-900
+    template_file: investment-finance.md
+    classifier_hint: [投资, 理财, 基金, 股票, 收益, 风险, 资产, 复利]
+  - slug: novel
+    display_name: 小说
+    word_range: 500-800
+    template_file: novel.md
+    classifier_hint: [小说, 主角, 章节, 故事, 叙述, 人物]
+  - slug: general
+    display_name: 通用
+    word_range: 400-600
+    template_file: general.md
+    classifier_hint: []
