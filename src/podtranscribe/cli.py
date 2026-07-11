@@ -311,7 +311,8 @@ def cmd_uninstall_scheduler(args, cfg: Config) -> int:
 
 def cmd_install(args, cfg: Config) -> int:
     from . import installer
-    return installer.install(cfg, choice="local")
+    choice = getattr(args, "install_choice", None)
+    return installer.install(cfg, choice=choice)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -337,6 +338,10 @@ def build_parser() -> argparse.ArgumentParser:
     isch = sub.add_parser("install-scheduler", parents=[parent]); isch.add_argument("--interval-hours", type=_positive_int, default=1); isch.set_defaults(func=cmd_install_scheduler)
     uisch = sub.add_parser("uninstall-scheduler", parents=[parent]); uisch.set_defaults(func=cmd_uninstall_scheduler)
     inst = sub.add_parser("install", parents=[parent])
+    inst_grp = inst.add_mutually_exclusive_group()
+    inst_grp.add_argument("--local", action="store_const", dest="install_choice", const="local")
+    inst_grp.add_argument("--api", action="store_const", dest="install_choice", const="api")
+    inst_grp.add_argument("--both", action="store_const", dest="install_choice", const="both")
     inst.set_defaults(func=cmd_install)
     return p
 

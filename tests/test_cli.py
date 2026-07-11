@@ -277,7 +277,7 @@ def test_xiaoyuzhou_unsupported(tmp_path):
 
 
 def test_install_cli_command_local(tmp_path, monkeypatch):
-    """CLI install (no flags) should call installer.install with choice='local'."""
+    """CLI install --local should call installer.install with choice='local'."""
     cfg = _config_file(tmp_path)
     calls = []
     from podtranscribe import installer as installer_mod
@@ -285,9 +285,37 @@ def test_install_cli_command_local(tmp_path, monkeypatch):
         calls.append(choice)
         return 0
     monkeypatch.setattr(installer_mod, "install", fake_install)
-    rc = cli.run(["install", "--config", str(cfg)])
+    rc = cli.run(["install", "--local", "--config", str(cfg)])
     assert rc == 0
     assert calls == ["local"]
+
+
+def test_install_cli_command_api(tmp_path, monkeypatch):
+    """CLI install --api should call installer.install with choice='api'."""
+    cfg = _config_file(tmp_path)
+    calls = []
+    from podtranscribe import installer as installer_mod
+    def fake_install(cfg_obj, choice="local"):
+        calls.append(choice)
+        return 0
+    monkeypatch.setattr(installer_mod, "install", fake_install)
+    rc = cli.run(["install", "--api", "--config", str(cfg)])
+    assert rc == 0
+    assert calls == ["api"]
+
+
+def test_install_cli_command_both(tmp_path, monkeypatch):
+    """CLI install --both should call installer.install with choice='both'."""
+    cfg = _config_file(tmp_path)
+    calls = []
+    from podtranscribe import installer as installer_mod
+    def fake_install(cfg_obj, choice="local"):
+        calls.append(choice)
+        return 0
+    monkeypatch.setattr(installer_mod, "install", fake_install)
+    rc = cli.run(["install", "--both", "--config", str(cfg)])
+    assert rc == 0
+    assert calls == ["both"]
 
 
 from podtranscribe import subscriptions as subs_mod
