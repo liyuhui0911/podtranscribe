@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 仓库根目录**就是** skill 根目录。skill 由 `SKILL.md`（薄指引）+ Python 脚本组成；运行时数据、venv、模型缓存都在仓库外（见下文）。**不绑定 Claude**：总结由可配置的 LLM runner 完成，Claude / Codex / 直接 API / 自定义命令都只是可选 runner。任何能跑 shell 命令 + 读写文件的 agent 平台（含国产平台如 Coze/Dify/扣子）都能用；每个平台一份薄入口文件（`SKILL.md` / `AGENTS.md` / `agents/openai.yaml` / `platform/generic-system-prompt.md`），加平台不改代码。
 
-**状态：Plan 1-4 全部完成。** RSS/Apple 下载 + faster-whisper/mlx-whisper/openai-api 转写（aliyun 实验性、未注册）+ 长逐字稿分块(map-reduce) + 订阅/调度 + 4 个 runner（interactive-agent/openai-api/custom-command/claude-cli）+ 10 类模板 + 小宇宙 graceful unsupported + 开源打包（LICENSE/agents/platform/），187 测试过、真实冒烟通过。权威设计见 [spec v4](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)；计划见 [Plan 1](docs/superpowers/plans/2026-07-10-podtranscribe-mvp-pipeline.md) / [Plan 2](docs/superpowers/plans/2026-07-10-podtranscribe-subscriptions-scheduling.md) / [Plan 3](docs/superpowers/plans/2026-07-10-podtranscribe-chunking-backends.md) / [Plan 4](docs/superpowers/plans/2026-07-10-podtranscribe-plan4-runners-templates-packaging.md)。构建/测试见下文。
+**状态：Plan 1-4 全部完成。** RSS/Apple 下载 + faster-whisper/mlx-whisper/openai-api 转写（aliyun 实验性、未注册）+ 长逐字稿分块(map-reduce) + 订阅/调度 + 4 个 runner（interactive-agent/openai-api/custom-command/claude-cli）+ 10 类模板 + 小宇宙已支持（解析 xiaoyuzhoufm.com 页面 __NEXT_DATA__） + 开源打包（LICENSE/agents/platform/），192 测试过、真实冒烟通过。权威设计见 [spec v4](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)；计划见 [Plan 1](docs/superpowers/plans/2026-07-10-podtranscribe-mvp-pipeline.md) / [Plan 2](docs/superpowers/plans/2026-07-10-podtranscribe-subscriptions-scheduling.md) / [Plan 3](docs/superpowers/plans/2026-07-10-podtranscribe-chunking-backends.md) / [Plan 4](docs/superpowers/plans/2026-07-10-podtranscribe-plan4-runners-templates-packaging.md)。构建/测试见下文。
 
 ## 通用编码规则
 
@@ -66,7 +66,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 风险（spec §13）
 
-- 小宇宙 spike 失败 -> graceful unsupported；如用户能提供播客原始 RSS URL，仍可走 RSS adapter。
+- 小宇宙 spike 域名纠正（xiaoyuzhoufm.com 可用），通过解析 __NEXT_DATA__ 实现真实 adapter。
 - 长逐字稿超上下文 -> map-reduce 分块（中间产物 `chunk_N.summary.md` 可恢复）。
 - openai-api Audio 25MB 文件限制 -> 超限明确报错，提示用本地 backend。
 - aliyun 实验性（需手动 HTTPS URL，CLI 暂不支持），未注册在 TRANSCRIBERS。
