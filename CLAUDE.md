@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 仓库根目录**就是** skill 根目录。skill 由 `SKILL.md`（薄指引）+ Python 脚本组成；运行时数据、venv、模型缓存都在仓库外（见下文）。**不绑定 Claude**：总结由可配置的 LLM runner 完成，Claude / Codex / 直接 API / 自定义命令都只是可选 runner。任何能跑 shell 命令 + 读写文件的 agent 平台（含国产平台如 Coze/Dify/扣子）都能用；每个平台一份薄入口文件（`SKILL.md` / `AGENTS.md` / `agents/openai.yaml` / `platform/generic-system-prompt.md`），加平台不改代码。
 
-**状态：Plan 1-2 已实现。** RSS/Apple 下载 + faster-whisper 转写 + interactive-agent 总结 + 订阅/调度（subscribe/check/install-scheduler），96 测试过、真实冒烟通过。Plan 3-4（长逐字稿分块+多 backend / 小宇宙+runners+打包）未做。权威设计见 [spec v4](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)；实现计划见 [Plan 1](docs/superpowers/plans/2026-07-10-podtranscribe-mvp-pipeline.md) / [Plan 2](docs/superpowers/plans/2026-07-10-podtranscribe-subscriptions-scheduling.md)。构建/测试见下文。
+**状态：Plan 1-3 已实现。** RSS/Apple 下载 + faster-whisper/mlx-whisper 转写 + 长逐字稿分块(map-reduce) + 订阅/调度 + guided installer，135 测试过、真实冒烟通过。Plan 4（小宇宙+剩余 runners+10类模板+开源打包）未做。权威设计见 [spec v4](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)；实现计划见 [Plan 1](docs/superpowers/plans/2026-07-10-podtranscribe-mvp-pipeline.md) / [Plan 2](docs/superpowers/plans/2026-07-10-podtranscribe-subscriptions-scheduling.md)。构建/测试见下文。
 
 ## 通用编码规则
 
