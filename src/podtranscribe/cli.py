@@ -188,7 +188,14 @@ def cmd_process(args, cfg: Config) -> int:
         if (d / "summary.md").exists():
             print(f"skip (already summarized): {d}")
             continue
-        rc = _process_one(args, cfg)
+        if not (d / "transcript.md").exists():
+            rc = cmd_transcribe(args, cfg)
+            if rc != 0:
+                return rc
+        rc = cmd_prepare_summary(args, cfg)
+        if rc != 0:
+            return rc
+        rc = cmd_summarize(args, cfg)
         if rc != 0:
             return rc
     return 0
@@ -304,14 +311,7 @@ def cmd_uninstall_scheduler(args, cfg: Config) -> int:
 
 def cmd_install(args, cfg: Config) -> int:
     from . import installer
-    choice = "interactive"
-    if getattr(args, "api", False):
-        choice = "api"
-    elif getattr(args, "local", False):
-        choice = "local"
-    elif getattr(args, "both", False):
-        choice = "both"
-    return installer.install(cfg, choice=choice)
+    return installer.install(cfg, choice="local")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -337,10 +337,6 @@ def build_parser() -> argparse.ArgumentParser:
     isch = sub.add_parser("install-scheduler", parents=[parent]); isch.add_argument("--interval-hours", type=_positive_int, default=1); isch.set_defaults(func=cmd_install_scheduler)
     uisch = sub.add_parser("uninstall-scheduler", parents=[parent]); uisch.set_defaults(func=cmd_uninstall_scheduler)
     inst = sub.add_parser("install", parents=[parent])
-    inst_grp = inst.add_mutually_exclusive_group()
-    inst_grp.add_argument("--api", action="store_true", help="安装 API 方案（OpenAI/阿里云）")
-    inst_grp.add_argument("--local", action="store_true", help="安装本地方案（按平台推荐）")
-    inst_grp.add_argument("--both", action="store_true", help="API + 本地都装")
     inst.set_defaults(func=cmd_install)
     return p
 

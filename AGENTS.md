@@ -8,7 +8,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 仓库根目录**就是** skill 根目录。skill 由 `SKILL.md`（薄指引）+ Python 包组成；运行时数据、venv、模型缓存都必须放在仓库外（默认 `~/Podcasts/` 与 `~/.cache/podtranscribe/`）。
 
-**当前状态：Plan 1 MVP 已实现。** 已有 RSS/Apple 下载、faster-whisper 转写、`interactive-agent` 总结请求包、`complete-summary` 标记完成，当前单测基线为 66 passed + 1 skipped。Plan 2-4（订阅调度 / 长逐字稿分块 + 多 backend / 小宇宙 + runners + 开源包装）尚未完成。权威设计见 [docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)；Plan 2 当前计划见 [docs/superpowers/plans/2026-07-10-podtranscribe-subscriptions-scheduling.md](docs/superpowers/plans/2026-07-10-podtranscribe-subscriptions-scheduling.md)。动手实现前先读相关设计/计划。
+**当前状态：Plan 1-3 已实现。** 已有 RSS/Apple 下载、faster-whisper + mlx-whisper 转写、长逐字稿 map-reduce 分块、订阅与定时调度、`interactive-agent` 总结请求包、`complete-summary` 标记完成，当前单测基线为 135 passed + 2 skipped。Plan 4（小宇宙 adapter、API backend、更多 runner、完整开源打包）待实现。权威设计见 [docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)。动手实现前先读相关设计/计划。
 
 ## 通用编码规则
 
@@ -26,7 +26,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 **可插拔 adapter**——两个扩展点；加平台或引擎 = 加一个 adapter，不动核心：
 - `src/podtranscribe/sources/`：下载 adapter。当前已实现 `rss`、`apple`；`xiaoyuzhou` 必须隔离、尽力而为。
-- `src/podtranscribe/transcribers/`：转写 backend。当前仅实现 `faster-whisper`；mlx-whisper、WhisperX、OpenAI API、阿里云 Paraformer 后续补。
+- `src/podtranscribe/transcribers/`：转写 backend。当前已实现 `faster-whisper`、`mlx-whisper`；WhisperX、OpenAI API、阿里云 Paraformer 后续补（Plan 4）。
 - `src/podtranscribe/runners/`：LLM runner。当前只有 `interactive-agent` 行为；`openai-api`、`custom-command`、`claude-cli` 后续补，`codex-cli` 不作 v1 强承诺。
 
 **skill 目录 vs. 数据目录**——仓库只放代码、模板、配置*模板*。所有运行时输出（音频、逐字稿、总结、订阅、manifest）都进可配置的 `data_dir`（默认 `~/Podcasts/`），不要把运行时数据写进仓库。venv 放 `~/.cache/podtranscribe/venv`，不要放在 iCloud 同步目录里的仓库内。
@@ -39,9 +39,9 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 入口是 console script `podtranscribe = podtranscribe.cli:main`，实现文件是 `src/podtranscribe/cli.py`。
 
-当前已实现命令：`process`、`download`、`transcribe`、`prepare-summary`、`summarize`、`complete-summary`。
+当前已实现命令：`process`、`download`、`transcribe`、`prepare-summary`、`summarize`、`complete-summary`、`subscribe add|list|remove`、`check`、`install-scheduler`、`uninstall-scheduler`、`install`。
 
-Plan 2 待实现命令：`subscribe add|list|remove`、`check`、`install-scheduler`。Plan 3/4 再补 `install`、更多 backend、更多 runner、小宇宙、完整开源包装。
+Plan 4 待实现：API backend、更多 runner、小宇宙 adapter、完整开源包装。
 
 交互式标准流程：
 1. `podtranscribe process <url> --config <cfg>`
@@ -55,12 +55,12 @@ Plan 2 待实现命令：`subscribe add|list|remove`、`check`、`install-schedu
 - 推荐 venv：`~/.cache/podtranscribe/venv`，不要在仓库内创建或依赖 `.venv`。
 - 跑单测：`python -m pytest -q`
 - 含真实 RSS 集成测试：`RUN_INTEGRATION=1 python -m pytest -q`
-- 当前已验证基线：66 passed + 1 skipped。
+- 当前已验证基线：135 passed + 2 skipped。
 
 ## 关键约定/不变式
 
 - **小宇宙 adapter 是最高风险组件。** 必须保持隔离：它挂了绝不能影响 Apple/RSS，且要可替换。实现第一任务是验证小宇宙是否提供公开 RSS（若有，走 RSS adapter 求稳）。
-- 当前代码只真正支持 faster-whisper。`config.default_backend` 暂时不能假装支持其它 backend；要么实现 registry，要么明确拒绝未实现 backend。
+- 当前代码支持 faster-whisper 和 mlx-whisper 两个 backend（通过 `TRANSCRIBERS` registry 注册）。`config.default_backend` 必须是已注册的 backend 名。OpenAI API / 阿里云 Paraformer 的 stub 类已实现但从 registry 移除，留 Plan 4 实现后注册。
 - API backend 缺 key 时必须明确报错指向 config，不要静默降级成其它结果。
 - 订阅基线 = `subscribe add` 时当前最新单集；之后只处理更新的。空基线、last_seen 丢失、失败短 retry、并发写 subscriptions 都要按 Plan 2 处理。
 - `subscriptions.yaml` 和 `manifest.json` 都需要原子写；涉及 read-modify-write 时必须把完整 RMW 包进锁。
@@ -69,8 +69,5 @@ Plan 2 待实现命令：`subscribe add|list|remove`、`check`、`install-schedu
 
 ## 风险与待办
 
-- Plan 2：订阅与调度、manifest 时间/重试字段、scheduler 安装/卸载。
-- Plan 3：长逐字稿 map-reduce 分块、多 backend registry、安装器。
-- Plan 4：小宇宙 spike/adapter、OpenAI/custom-command/Claude runner、`agents/openai.yaml`、`platform/generic-system-prompt.md`、`LICENSE`、10 类模板。
-- 小宇宙非官方 API 可能变 -> 用 adapter 隔离 + 降级，spike 失败则明确标记暂不支持。
+- Plan 4：小宇宙 spike/adapter、OpenAI/阿里云 API backend（已从 TRANSCRIBERS 移除 stub，留 Plan 4 实现后注册）、更多 runner（`openai-api`、`custom-command`、`claude-cli`）、`agents/openai.yaml`、`platform/generic-system-prompt.md`、`LICENSE`、10 类模板。
 - WhisperX 说话人分离依赖 pyannote，需 HuggingFace token + 接受模型条款，安装器必须引导。

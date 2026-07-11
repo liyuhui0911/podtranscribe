@@ -118,6 +118,15 @@ def prepare_summary(
     except FileNotFoundError:
         pass  # 无 episode.json（如直接单测），跳过
 
+    # 清理旧的 summary_request（可能上次是另一种格式）
+    old_md = Path(episode_dir) / "summary_request.md"
+    old_dir = Path(episode_dir) / "summary_request"
+    if old_md.exists():
+        old_md.unlink()
+    if old_dir.exists():
+        import shutil
+        shutil.rmtree(old_dir)
+
     # ---- Long transcript: write summary_request/ directory (map-reduce) ----
     if len(transcript.text) > max_chars:
         out_dir = Path(episode_dir) / "summary_request"

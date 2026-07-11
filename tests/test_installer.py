@@ -1,12 +1,11 @@
 # tests/test_installer.py
-"""Tests for the guided installer (Part C).
+"""Tests for the guided installer (local only).
 
-All subprocess/pip calls are mocked.  Tests verify that selecting
-API / local / both installs the correct extras.
+All subprocess/pip calls are mocked.  Tests verify that the local
+backend installs the correct extras based on platform.
 """
 import platform
 from pathlib import Path
-from unittest.mock import patch, MagicMock
 
 import pytest
 from podtranscribe import installer
@@ -63,72 +62,6 @@ def test_install_local_linux_installs_faster(tmp_path, monkeypatch):
     assert rc == 0
     assert any("faster" in extras for _, extras in pip_calls)
     assert "faster" in smoke_calls
-
-
-# ---------- api choice ----------
-
-def test_install_api_installs_api_extra(tmp_path, monkeypatch):
-    cfg = Config(cache_dir=tmp_path)
-    pip_calls, smoke_calls, _ = _mock_installer_internals(monkeypatch, tmp_path)
-
-    rc = installer.install(cfg, choice="api")
-    assert rc == 0
-    assert any("api" in extras for _, extras in pip_calls)
-    assert "api" in smoke_calls
-
-
-# ---------- both choice ----------
-
-def test_install_both_installs_local_and_api(tmp_path, monkeypatch):
-    cfg = Config(cache_dir=tmp_path)
-    monkeypatch.setattr(platform, "system", lambda: "Darwin")
-    pip_calls, smoke_calls, _ = _mock_installer_internals(monkeypatch, tmp_path)
-
-    rc = installer.install(cfg, choice="both")
-    assert rc == 0
-    all_extras = [e for _, extras in pip_calls for e in extras]
-    assert "mlx" in all_extras
-    assert "api" in all_extras
-
-
-# ---------- interactive choice ----------
-
-def test_install_interactive_prompts_user(tmp_path, monkeypatch):
-    cfg = Config(cache_dir=tmp_path)
-    monkeypatch.setattr(platform, "system", lambda: "Darwin")
-    inputs = iter(["1"])  # select API
-    monkeypatch.setattr("builtins.input", lambda _: next(inputs))
-    pip_calls, smoke_calls, _ = _mock_installer_internals(monkeypatch, tmp_path)
-
-    rc = installer.install(cfg, choice="interactive")
-    assert rc == 0
-    assert any("api" in extras for _, extras in pip_calls)
-
-
-def test_install_interactive_select_local(tmp_path, monkeypatch):
-    cfg = Config(cache_dir=tmp_path)
-    monkeypatch.setattr(platform, "system", lambda: "Linux")
-    inputs = iter(["2"])  # select local
-    monkeypatch.setattr("builtins.input", lambda _: next(inputs))
-    pip_calls, smoke_calls, _ = _mock_installer_internals(monkeypatch, tmp_path)
-
-    rc = installer.install(cfg, choice="interactive")
-    assert rc == 0
-    assert any("faster" in extras for _, extras in pip_calls)
-
-
-def test_install_interactive_select_both(tmp_path, monkeypatch):
-    cfg = Config(cache_dir=tmp_path)
-    monkeypatch.setattr(platform, "system", lambda: "Darwin")
-    inputs = iter(["3"])  # select both
-    monkeypatch.setattr("builtins.input", lambda _: next(inputs))
-    pip_calls, smoke_calls, _ = _mock_installer_internals(monkeypatch, tmp_path)
-
-    rc = installer.install(cfg, choice="interactive")
-    assert rc == 0
-    all_extras = [e for _, extras in pip_calls for e in extras]
-    assert "mlx" in all_extras
-    assert "api" in all_extras
 
 
 # ---------- smoke test failure ----------

@@ -193,3 +193,33 @@ def test_summarize_single_file_still_works(tmp_path):
     (tmp_path / "summary_request.md").write_text("prompt", encoding="utf-8")
     result = summarize(tmp_path, runner_name="interactive-agent")
     assert result.status == "pending"
+
+
+def test_prepare_summary_cleans_old_md_when_writing_directory(tmp_path):
+    """Short then long: old summary_request.md must be removed."""
+    short_t = Transcript(text="聊投资基金和复利", segments=[])
+    prepare_summary(tmp_path, short_t, max_chars=12000)
+    assert (tmp_path / "summary_request.md").exists()
+
+    long_text = "聊投资基金和复利收益。" * 2000  # ~20000 chars
+    long_t = Transcript(text=long_text, segments=[])
+    prepare_summary(tmp_path, long_t, max_chars=5000)
+
+    # old .md gone, new directory exists
+    assert not (tmp_path / "summary_request.md").exists()
+    assert (tmp_path / "summary_request").is_dir()
+
+
+def test_prepare_summary_cleans_old_directory_when_writing_md(tmp_path):
+    """Long then short: old summary_request/ must be removed."""
+    long_text = "聊投资基金和复利收益。" * 2000
+    long_t = Transcript(text=long_text, segments=[])
+    prepare_summary(tmp_path, long_t, max_chars=5000)
+    assert (tmp_path / "summary_request").is_dir()
+
+    short_t = Transcript(text="聊投资基金和复利", segments=[])
+    prepare_summary(tmp_path, short_t, max_chars=12000)
+
+    # old directory gone, new .md exists
+    assert not (tmp_path / "summary_request").is_dir()
+    assert (tmp_path / "summary_request.md").is_file()

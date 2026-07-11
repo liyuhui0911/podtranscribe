@@ -9,11 +9,10 @@ from .aliyun_paraformer import AliyunTranscriber
 #: Every class lazily imports its optional dependency, so importing this
 #: module never requires faster-whisper / mlx-whisper / openai / dashscope
 #: to be installed.
+# openai-api / aliyun 留 Plan 4 实现后注册
 TRANSCRIBERS: dict[str, type[Transcriber]] = {
     "faster-whisper": FasterWhisperTranscriber,
     "mlx-whisper": MlxWhisperTranscriber,
-    "openai-api": OpenAITranscriber,
-    "aliyun": AliyunTranscriber,
 }
 
 

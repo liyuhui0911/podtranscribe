@@ -1,10 +1,10 @@
 # src/podtranscribe/installer.py
 """Guided installer for PodTranscribe backends.
 
-Interactive flow lets the user choose API / local / both.  Local installs
-exactly one engine based on platform (macOS -> mlx-whisper, Linux ->
-faster-whisper).  API guides key configuration.  A venv is created in
-``cfg.cache_dir / "venv"`` and extras are pip-installed into it.
+Installs the local backend based on platform (macOS -> mlx-whisper,
+Linux -> faster-whisper).  A venv is created in ``cfg.cache_dir / "venv"``
+and the package is pip-installed into it from the local repo (not PyPI).
+API backends 将在 Plan 4 实现。
 """
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from .config import Config
 _SMOKE_MODULES = {
     "faster": "faster_whisper",
     "mlx": "mlx_whisper",
-    "api": "openai",
 }
 
 
@@ -52,10 +51,11 @@ def _create_venv(venv_path: Path) -> Path:
 
 
 def _pip_install(venv_python: Path, extras: list[str]) -> None:
-    """pip install podtranscribe with the given *extras* into *venv_python*."""
+    """pip install podtranscribe from the local repo (not PyPI) with *extras*."""
+    repo_root = Path(__file__).resolve().parents[2]
     for extra in extras:
         subprocess.run(
-            [str(venv_python), "-m", "pip", "install", f"podtranscribe[{extra}]"],
+            [str(venv_python), "-m", "pip", "install", f"{repo_root}[{extra}]"],
             check=True,
         )
 
@@ -70,47 +70,27 @@ def _smoke_test(backend: str, venv_python: Path) -> bool:
     return result.returncode == 0
 
 
-def _prompt_choice() -> str:
-    """Interactive prompt: ask user to choose API / local / both."""
-    print("选择安装方案：")
-    print("  1) API 方案（OpenAI / 阿里云）")
-    print("  2) 本地方案（macOS: mlx-whisper, Linux: faster-whisper）")
-    print("  3) 两者都要")
-    raw = input("请选择 (1/2/3): ").strip()
-    return {"1": "api", "2": "local", "3": "both"}.get(raw, "local")
-
-
-def install(cfg: Config, choice: str = "interactive") -> int:
-    """Guided installer for PodTranscribe backends.
+def install(cfg: Config, choice: str = "local") -> int:
+    """Guided installer for PodTranscribe backends (local only).
 
     Args:
         cfg: Config object (uses ``cache_dir`` for venv location).
-        choice: ``"api"``, ``"local"``, ``"both"``, or ``"interactive"``
-            (prompts the user).
+        choice: Only ``"local"`` is supported (kept for API compatibility).
 
     Returns 0 on success, 1 on failure.
     """
-    if choice == "interactive":
-        choice = _prompt_choice()
+    print("API backends 将在 Plan 4 实现")
 
     venv_path = cfg.cache_dir / "venv"
     venv_python = _create_venv(venv_path)
 
-    extras: list[str] = []
-    if choice in ("local", "both"):
-        local_backend = _determine_local_backend()
-        extras.append(local_backend)
-        print(f"本地引擎: {local_backend} "
-              f"({'macOS' if platform.system() == 'Darwin' else 'Linux'})")
-    if choice in ("api", "both"):
-        extras.append("api")
-        print("API 方案需要配置 API key：")
-        print("  OpenAI: 在 config.yaml 中设置 api_keys.openai")
-        print("  阿里云: 在 config.yaml 中设置 api_keys.aliyun")
+    local_backend = _determine_local_backend()
+    extras: list[str] = [local_backend]
+    print(f"本地引擎: {local_backend} "
+          f"({'macOS' if platform.system() == 'Darwin' else 'Linux'})")
 
-    if extras:
-        print(f"安装 extras: {extras}")
-        _pip_install(venv_python, extras)
+    print(f"安装 extras: {extras}")
+    _pip_install(venv_python, extras)
 
     # Smoke tests
     all_ok = True
