@@ -15,6 +15,7 @@ class Config:
     delete_audio_after: bool = False
     notify: bool = True
     api_keys: dict = field(default_factory=lambda: {"openai": "", "aliyun": ""})
+    runners_config: dict = field(default_factory=dict)
 
 
 def load_config(path) -> Config:
@@ -36,4 +37,6 @@ def load_config(path) -> Config:
     cfg.notify = bool(raw.get("notify", True))
     if raw.get("api_keys"):
         cfg.api_keys.update(raw["api_keys"])
+    if raw.get("runners"):
+        cfg.runners_config.update(raw["runners"])
     return cfg

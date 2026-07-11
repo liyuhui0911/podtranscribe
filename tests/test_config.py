@@ -17,6 +17,26 @@ def test_load_config_missing_file_returns_defaults(tmp_path):
     assert cfg.runner == "interactive-agent"
     assert cfg.whisper_model_size == "small"
     assert cfg.delete_audio_after is False
+    assert cfg.runners_config == {}
+
+
+def test_load_config_reads_runners_section(tmp_path):
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        "runner: openai-api\n"
+        "runners:\n"
+        "  openai-api:\n"
+        "    model: gpt-4o-mini\n"
+        "    timeout_seconds: 300\n"
+        "  custom-command:\n"
+        "    command: cat\n"
+        "    shell: false\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(cfg_path)
+    assert cfg.runner == "openai-api"
+    assert cfg.runners_config["openai-api"]["model"] == "gpt-4o-mini"
+    assert cfg.runners_config["custom-command"]["command"] == "cat"
 
 def test_data_dir_expands_home(tmp_path):
     cfg_path = tmp_path / "config.yaml"
