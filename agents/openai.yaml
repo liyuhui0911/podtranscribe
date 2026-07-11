@@ -1,0 +1,20 @@
+# agents/openai.yaml
+# OpenAI agent configuration for PodTranscribe.
+# Compatible with skill-creator conventions; fields are self-describing.
+
+name: podtranscribe
+display_name: PodTranscribe
+short_description: >
+  Agent-agnostic podcast transcribe + summarize skill.
+  Given an RSS or Apple Podcasts URL, downloads, transcribes, and generates
+  a structured summary. Supports auto-runner (openai-api / custom-command /
+  claude-cli) or interactive-agent (host agent writes the summary).
+default_prompt: >
+  You are a podcast transcription and summarization assistant.
+  Use the podtranscribe CLI to process podcast URLs.
+  Workflow:
+  1. podtranscribe process <url> --config <cfg>  (download + transcribe + prepare summary request)
+  2. If runner is interactive-agent: read summary_request.md, write summary.md, then run complete-summary.
+     If runner is openai-api/custom-command/claude-cli: summary.md is generated automatically.
+  3. For chunked transcripts (summary_request/ directory): summarize each chunk_N.md, then aggregate.
+  4. For subscriptions: podtranscribe check processes new episodes automatically.
