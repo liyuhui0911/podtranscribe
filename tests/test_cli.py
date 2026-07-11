@@ -269,3 +269,151 @@ def test_subscribe_add_bad_category_returns_1(tmp_path):
     rc = cli.run(["subscribe", "add", str(MULTI), "--category", "nonexistent", "--config", str(cfg)])
     assert rc == 1
     assert subs_mod.load_subscriptions(load_config(cfg)) == []
+
+
+from datetime import datetime, timezone
+
+MULTI = Path(__file__).parent / "fixtures" / "sample_feed_multi.xml"
+
+def test_check_processes_new_episode(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    # 订阅 MULTI，但把 last_seen_guid 设成旧的 old-ep（模拟基线=旧），这样 new-ep 算"新"
+    cli.run(["subscribe", "add", str(MULTI), "--interval", "1d", "--config", str(cfg)])
+    s = subs_mod.load_subscriptions(load_config(cfg))[0]
+    subs_mod.update_last_seen_guid(load_config(cfg), s, "old-ep")
+    # 把 next_check_at 设成过去，使其到期
+    s2 = subs_mod.load_subscriptions(load_config(cfg))[0]
+    s2.next_check_at = "2020-01-01T00:00:00Z"
+    subs_mod.save_subscriptions(load_config(cfg), [s2])
+    # mock 下载（new-ep 的 enclosure url 是 example.com/new.mp3）
+    resp = MagicMock(); resp.iter_content.return_value = [b"audio"]; resp.raise_for_status = MagicMock()
+    fake_transcript = MagicMock(); fake_transcript.text = "聊投资基金"; fake_transcript.segments = []
+    with patch("podtranscribe.sources.rss.requests.get", return_value=resp), \
+         patch("podtranscribe.transcribers.faster_whisper.FasterWhisperTranscriber.transcribe", return_value=fake_transcript):
+        rc = cli.run(["check", "--config", str(cfg)])
+    assert rc == 0
+    # new-ep 被处理：有 transcript.md + summary_request.md
+    reqs = list((tmp_path / "data").rglob("summary_request.md"))
+    assert len(reqs) == 1
+    # last_seen_guid 更新为 new-ep
+    assert subs_mod.load_subscriptions(load_config(cfg))[0].last_seen_guid == "new-ep"
+
+def test_check_skips_not_due(tmp_path):
+    cfg = _config_file(tmp_path)
+    cli.run(["subscribe", "add", str(MULTI), "--interval", "1d", "--config", str(cfg)])
+    # next_check_at 设成未来
+    s = subs_mod.load_subscriptions(load_config(cfg))[0]
+    s.next_check_at = "2099-01-01T00:00:00Z"
+    subs_mod.save_subscriptions(load_config(cfg), [s])
+    rc = cli.run(["check", "--config", str(cfg)])
+    assert rc == 0
+    # 没处理任何单集
+    assert list((tmp_path / "data").rglob("summary_request.md")) == []
+
+def test_check_no_new_does_nothing(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    cli.run(["subscribe", "add", str(MULTI), "--interval", "1d", "--config", str(cfg)])
+    # last_seen 已是 new-ep（订阅时设的），无新单集
+    s = subs_mod.load_subscriptions(load_config(cfg))[0]
+    s.next_check_at = "2020-01-01T00:00:00Z"
+    subs_mod.save_subscriptions(load_config(cfg), [s])
+    resp = MagicMock(); resp.iter_content.return_value = [b"audio"]; resp.raise_for_status = MagicMock()
+    with patch("podtranscribe.sources.rss.requests.get", return_value=resp):
+        rc = cli.run(["check", "--config", str(cfg)])
+    assert rc == 0
+    assert list((tmp_path / "data").rglob("summary_request.md")) == []
+
+
+def test_check_last_seen_not_in_feed_no_backlog(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    cli.run(["subscribe", "add", str(MULTI), "--interval", "1d", "--config", str(cfg)])
+    # 把 last_seen_guid 设成 feed 里不存在的值
+    s = subs_mod.load_subscriptions(load_config(cfg))[0]
+    s.last_seen_guid = "ghost-guid"
+    s.next_check_at = "2020-01-01T00:00:00Z"
+    subs_mod.save_subscriptions(load_config(cfg), [s])
+    resp = MagicMock(); resp.iter_content.return_value = [b"audio"]; resp.raise_for_status = MagicMock()
+    with patch("podtranscribe.sources.rss.requests.get", return_value=resp):
+        rc = cli.run(["check", "--config", str(cfg)])
+    assert rc == 0
+    # 不处理任何历史单集（无 backlog 爆量）
+    assert list((tmp_path / "data").rglob("summary_request.md")) == []
+
+
+def test_check_uses_subscription_category(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    # 订阅时指定 category=novel，last_seen 设成 old-ep（new-ep 算新）
+    cli.run(["subscribe", "add", str(MULTI), "--category", "novel", "--interval", "1d", "--config", str(cfg)])
+    s = subs_mod.load_subscriptions(load_config(cfg))[0]
+    subs_mod.update_last_seen_guid(load_config(cfg), s, "old-ep")
+    s2 = subs_mod.load_subscriptions(load_config(cfg))[0]
+    s2.next_check_at = "2020-01-01T00:00:00Z"
+    subs_mod.save_subscriptions(load_config(cfg), [s2])
+    resp = MagicMock(); resp.iter_content.return_value = [b"audio"]; resp.raise_for_status = MagicMock()
+    fake_transcript = MagicMock(); fake_transcript.text = "这小说的主角在故事里成长"; fake_transcript.segments = []
+    with patch("podtranscribe.sources.rss.requests.get", return_value=resp), \
+         patch("podtranscribe.transcribers.faster_whisper.FasterWhisperTranscriber.transcribe", return_value=fake_transcript):
+        rc = cli.run(["check", "--config", str(cfg)])
+    assert rc == 0
+    req = next((tmp_path / "data").rglob("summary_request.md"))
+    content = req.read_text(encoding="utf-8")
+    # summary_request 用 novel 模板（无剧透）
+    assert "无剧透" in content
+
+
+def test_check_failed_subscription_short_retry(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    cli.run(["subscribe", "add", str(MULTI), "--interval", "1d", "--config", str(cfg)])
+    s = subs_mod.load_subscriptions(load_config(cfg))[0]
+    subs_mod.update_last_seen_guid(load_config(cfg), s, "old-ep")
+    s2 = subs_mod.load_subscriptions(load_config(cfg))[0]
+    s2.next_check_at = "2020-01-01T00:00:00Z"
+    subs_mod.save_subscriptions(load_config(cfg), [s2])
+    import requests as _requests
+    def fail(*a, **k):
+        raise _requests.exceptions.HTTPError("404")
+    with patch("podtranscribe.sources.rss.requests.get", side_effect=fail):
+        rc = cli.run(["check", "--config", str(cfg)])
+    assert rc == 1  # 失败 -> 非零
+    # next_check_at 应是 ~now+1h（短 retry），不是 now+1d
+    s3 = subs_mod.load_subscriptions(load_config(cfg))[0]
+    now = datetime.now(timezone.utc)
+    next_at = subs_mod._parse_iso(s3.next_check_at)
+    delta = next_at - now
+    assert delta.total_seconds() <= 2 * 3600  # <=2h（短 retry），不是 ~1d
+
+
+def test_check_failed_sub_continues_others(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    FEED1 = Path(__file__).parent / "fixtures" / "sample_feed.xml"
+    # 两个不同 feed 的订阅：A(FEED1) + B(MULTI)
+    cli.run(["subscribe", "add", str(FEED1), "--interval", "1d", "--config", str(cfg)])
+    cli.run(["subscribe", "add", str(MULTI), "--interval", "1d", "--config", str(cfg)])
+    subs = subs_mod.load_subscriptions(load_config(cfg))
+    assert len(subs) == 2
+    # A 空基线（处理 ep-001）；B last_seen=old-ep（处理 new-ep）
+    subs[0].last_seen_guid = None
+    subs[1].last_seen_guid = "old-ep"
+    for s in subs:
+        s.next_check_at = "2020-01-01T00:00:00Z"
+    subs_mod.save_subscriptions(load_config(cfg), subs)
+    import requests as _requests
+    err = _requests.exceptions.HTTPError("simulated")
+    ok = MagicMock(); ok.iter_content.return_value = [b"audio"]; ok.raise_for_status = MagicMock()
+    fake_transcript = MagicMock(); fake_transcript.text = "聊基金"; fake_transcript.segments = []
+    # 第 1 次 get（A 的 ep-001 下载）失败，第 2 次（B 的 new-ep 下载）成功
+    with patch("podtranscribe.sources.rss.requests.get", side_effect=[err, ok]), \
+         patch("podtranscribe.transcribers.faster_whisper.FasterWhisperTranscriber.transcribe", return_value=fake_transcript):
+        rc = cli.run(["check", "--config", str(cfg)])
+    assert rc == 1  # A 失败 -> 非零
+    # B 成功：有 summary_request
+    assert len(list((tmp_path / "data").rglob("summary_request.md"))) >= 1
+
+
+def test_check_corrupt_yaml_returns_1(tmp_path):
+    cfg = _config_file(tmp_path)
+    subs_path = tmp_path / "data" / "subscriptions.yaml"
+    subs_path.parent.mkdir(parents=True, exist_ok=True)
+    subs_path.write_text("not-a-list: true\n", encoding="utf-8")  # dict 不是 list -> 损坏
+    rc = cli.run(["check", "--config", str(cfg)])
+    assert rc == 1

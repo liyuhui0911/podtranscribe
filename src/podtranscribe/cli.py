@@ -232,6 +232,68 @@ def cmd_subscribe(args, cfg: Config) -> int:
     return 1
 
 
+def _check_one_subscription(args, cfg: Config, sub) -> int:
+    src = get_source(sub.url)
+    meta = src.fetch_podcast_meta()
+    episodes = src.list_episodes()  # 已按发布时间降序
+    # 新单集 = 比 last_seen_guid 更新的（在降序列表中位于它之前）
+    new = []
+    found = False
+    if sub.last_seen_guid:
+        for ep in episodes:
+            if ep.guid == sub.last_seen_guid:
+                found = True
+                break
+            new.append(ep)
+        if not found:
+            # last_seen_guid 不在 feed（被删/换 feed）：不处理历史 backlog，只更新基线
+            print(f"  last_seen_guid {sub.last_seen_guid} not in feed; re-baselining, skip backlog")
+            new = []
+    else:
+        # 空基线（订阅时 feed 为空）：处理最新 1 集，避免第一批新内容被跳过
+        new = episodes[:1] if episodes else []
+    for ep in new:
+        rc, d, key = _download_one(args, cfg, src, meta, ep)
+        if rc != 0:
+            return rc
+        args.episode_dir = str(d)
+        args.category = sub.category  # 用订阅时指定的类别
+        rc = _process_one(args, cfg)
+        if rc != 0:
+            return rc
+    # 更新 last_seen_guid 为当前最新
+    if episodes and episodes[0].guid != sub.last_seen_guid:
+        subscriptions.update_last_seen_guid(cfg, sub, episodes[0].guid)
+    return 0
+
+
+def cmd_check(args, cfg: Config) -> int:
+    from datetime import datetime, timezone, timedelta
+    try:
+        subs = subscriptions.load_subscriptions(cfg)
+    except Exception as e:
+        print(f"failed to load subscriptions ({subscriptions.subscriptions_path(cfg)}): {e}")
+        return 1
+    if not subs:
+        print("No subscriptions."); return 0
+    now = datetime.now(timezone.utc)
+    had_error = False
+    for sub in subs:
+        if not subscriptions.is_due(sub, now):
+            continue
+        print(f"checking {sub.url} ...")
+        rc = _check_one_subscription(args, cfg, sub)
+        if rc != 0:
+            had_error = True
+            # 失败：短 retry（1h），不推到下一个完整 interval
+            subscriptions.update_next_check_at(cfg, sub, now + timedelta(hours=1))
+            print(f"  {sub.url} had errors (rc={rc}), will retry in ~1h")
+        else:
+            subscriptions.update_next_check_at(
+                cfg, sub, now + subscriptions.parse_interval(sub.interval))
+    return 1 if had_error else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="podtranscribe")
     sub = p.add_subparsers(dest="command", required=True)
@@ -251,6 +313,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub_sub.add_parser("list", parents=[parent])
     r = sub_sub.add_parser("remove", parents=[parent]); r.add_argument("url")
     sub_cmd.set_defaults(func=cmd_subscribe)
+    ck = sub.add_parser("check", parents=[parent]); ck.set_defaults(func=cmd_check)
     return p
 
 
