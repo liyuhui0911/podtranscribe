@@ -1,6 +1,6 @@
 ---
 name: podtranscribe
-description: 当用户给一个播客链接（RSS / Apple Podcasts）要逐字稿或总结，或想跑转写流水线时使用。本 skill 提供 CLI 做下载+转写+生成总结请求包。配了 runner（openai-api / custom-command / claude-cli）时 summarize 自动出 summary.md；没配（interactive-agent）时留 pending，由宿主 agent 读完 summary_request.md 后自己写，再用 complete-summary 标记完成。
+description: 当用户给一个播客链接（RSS / Apple Podcasts / 小宇宙 xiaoyuzhoufm.com）要逐字稿或总结，或想跑转写流水线时使用。本 skill 提供 CLI 做下载+转写+生成总结请求包。配了 runner（openai-api / custom-command / claude-cli）时 summarize 自动出 summary.md；没配（interactive-agent）时留 pending，由宿主 agent 读完 summary_request.md 后自己写，再用 complete-summary 标记完成。
 ---
 
 # PodTranscribe
@@ -23,6 +23,11 @@ description: 当用户给一个播客链接（RSS / Apple Podcasts）要逐字�
 - `podtranscribe subscribe add <url> [--category <slug>] [--interval 1d]` 添加订阅。
 - `podtranscribe check` 检查到期订阅的新单集并自动处理（download + transcribe + prepare-summary + summarize）。
 - 配了 auto-runner 时，`check` 全自动出 `summary.md`；没配时新单集留 pending。
+
+## 支持的链接
+- RSS feed URL（通用）
+- Apple Podcasts 链接（`podcasts.apple.com/...`）
+- 小宇宙链接（`xiaoyuzhoufm.com/episode/...` 或 `xiaoyuzhoufm.com/podcast/...`）
 
 ## 命令
 - `podtranscribe process <url> [--latest|--limit N|--all] [--config <cfg>]`

@@ -113,7 +113,7 @@ runners:
 
 - RSS（兜底，支持所有标准 RSS feed）
 - Apple Podcasts
-- 小宇宙（xiaoyuzhou.fm）：暂不支持，抛清晰错误（详见 `docs/superpowers/spikes/xiaoyuzhou-rss-spike.md`）
+- 小宇宙（xiaoyuzhoufm.com）：已支持（解析页面 `__NEXT_DATA__` 提取音频 URL）
 
 ## 测试
 

@@ -19,6 +19,13 @@ def episode_dir(data_dir, podcast_slug: str, episode_slug: str) -> Path:
 def _date_prefix(published_at: str) -> str:
     if not published_at:
         return "nodate"
+    # 先试 ISO 8601（小宇宙等现代 API 返回的格式）
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(published_at.replace("Z", "+00:00")).strftime("%Y-%m-%d")
+    except (ValueError, TypeError):
+        pass
+    # 再试 RFC 2822（RSS feed 传统格式）
     try:
         return parsedate_to_datetime(published_at).strftime("%Y-%m-%d")
     except Exception:

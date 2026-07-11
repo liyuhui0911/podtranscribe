@@ -1,7 +1,7 @@
 # tests/test_paths.py
 from pathlib import Path
 from types import SimpleNamespace
-from podtranscribe.paths import slugify, episode_dir, episode_slug
+from podtranscribe.paths import slugify, episode_dir, episode_slug, _date_prefix
 
 def test_slugify_lowercases_and_joins_with_dash():
     assert slugify("Hello World") == "hello-world"
@@ -34,3 +34,12 @@ def test_episode_slug_differs_by_guid():
 
 def test_episode_slug_no_date_uses_nodate():
     assert episode_slug(_ep("g", "t", "")).startswith("nodate-")
+
+def test_date_prefix_iso8601():
+    assert _date_prefix("2026-07-09T23:00:00.000Z") == "2026-07-09"
+
+def test_date_prefix_rfc2822():
+    assert _date_prefix("Mon, 01 Jan 2026 00:00:00 GMT") == "2026-01-01"
+
+def test_date_prefix_empty_returns_nodate():
+    assert _date_prefix("") == "nodate"
