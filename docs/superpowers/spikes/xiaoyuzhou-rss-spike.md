@@ -61,3 +61,12 @@ dig www.xiaoyuzhou.fm A +short  → (空)
 - 若用户能获取小宇宙播客的原始 RSS feed URL（播客创作者自托管），可直接用 RSS source
 - 小宇宙 API 逆向（非公开 API）不在本项目范围内
 - 如未来小宇宙开放 RSS，可改为继承 RSSSource
+
+## 后续验证（2026-07-10）
+
+后续验证发现小宇宙实际域名为 `xiaoyuzhoufm.com`（spike 测的 `xiaoyuzhou.fm` 无解析，
+但 `www.xiaoyuzhoufm.com` 可正常访问）。该域名页面用 Next.js 渲染，
+`<script id="__NEXT_DATA__" type="application/json">` 内嵌完整 JSON，含 episode/podcast 数据
+（`props.pageProps.episode` / `props.pageProps.podcast`，后者含 `episodes` 列表与 `episodeCount`）。
+通过解析 `__NEXT_DATA__` 实现了真实 `XiaoyuzhouSource` adapter（`src/podtranscribe/sources/xiaoyuzhou.py`），
+支持 episode / podcast 两种 URL，无需 RSS feed。原 spike 的 graceful unsupported 结论已被此发现取代。

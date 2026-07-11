@@ -4,7 +4,7 @@ from .rss import RSSSource
 from .apple import AppleSource
 from .xiaoyuzhou import XiaoyuzhouSource
 
-# Xiaoyuzhou first (most specific, raises clear error);
+# Xiaoyuzhou first (most specific, parses xiaoyuzhoufm.com pages);
 # Apple next (specific); RSS as catch-all fallback.
 SOURCES = [XiaoyuzhouSource, AppleSource, RSSSource]
 

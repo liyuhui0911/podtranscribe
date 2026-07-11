@@ -315,10 +315,27 @@ def test_transcribe_openai_api_backend_via_cli(tmp_path, monkeypatch):
     assert (ep_dir / "transcript.md").read_text(encoding="utf-8") == "openai api transcript"
 
 
-def test_xiaoyuzhou_unsupported(tmp_path):
+def test_download_xiaoyuzhou_episode(tmp_path):
+    """Xiaoyuzhoufm episode URL: parse __NEXT_DATA__ then download audio."""
     cfg = _config_file(tmp_path)
-    rc = cli.run(["download", "https://www.xiaoyuzhou.fm/podcast/abc", "--config", str(cfg)])
-    assert rc == 1  # 小宇宙 graceful unsupported -> ValueError -> run() catch -> rc=1
+    next_data = {"props": {"pageProps": {"episode": {
+        "eid": "xy-001", "pid": "p1", "title": "小宇宙单集",
+        "enclosure": {"url": "https://media.xyzcdn.net/xy/ep.m4a"},
+        "pubDate": "2026-07-10T10:00:00Z",
+        "podcast": {"title": "小宇宙播客", "pid": "p1"},
+    }}}}
+    html = ('<html><head><script id="__NEXT_DATA__" type="application/json">'
+            + json.dumps(next_data) + '</script></head><body></body></html>')
+    resp = MagicMock()
+    resp.text = html
+    resp.iter_content.return_value = [b"audio"]
+    resp.raise_for_status = MagicMock()
+    with patch("podtranscribe.sources.xiaoyuzhou.requests.get", return_value=resp):
+        rc = cli.run(["download", "https://www.xiaoyuzhoufm.com/episode/xy-001", "--config", str(cfg)])
+    assert rc == 0
+    audios = list((tmp_path / "data").rglob("*.m4a"))
+    assert len(audios) == 1 and audios[0].read_bytes() == b"audio"
+    assert list((tmp_path / "data").rglob("episode.json"))
 
 
 def test_install_cli_command_local(tmp_path, monkeypatch):
