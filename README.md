@@ -27,6 +27,12 @@ podtranscribe transcribe <episode-dir> --config <cfg>
 podtranscribe prepare-summary <episode-dir> --category <slug> --config <cfg>
 podtranscribe summarize <episode-dir> --config <cfg>
 podtranscribe complete-summary <episode-dir> --config <cfg>   # agent 写完 summary.md 后标记 succeeded
+
+# 订阅 + 定时检查
+podtranscribe subscribe add <url> --category <slug> --interval 1d --config <cfg>
+podtranscribe subscribe list --config <cfg>
+podtranscribe check --config <cfg>                      # 手动检查到期订阅（通常由调度器跑）
+podtranscribe install-scheduler --interval-hours 1 --config <cfg>   # 装每小时定时任务
 ```
 
 ## 测试

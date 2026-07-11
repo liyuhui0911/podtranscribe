@@ -22,6 +22,11 @@ description: 当用户给一个播客链接（RSS / Apple Podcasts）要逐字�
 - `podtranscribe prepare-summary <episode_dir> [--category <slug>] [--config <cfg>]`
 - `podtranscribe summarize <episode_dir> [--config <cfg>]`
 - `podtranscribe complete-summary <episode_dir> [--config <cfg>]`
+- `podtranscribe subscribe add <url> [--category <slug>] [--interval 1d] [--config <cfg>]`
+- `podtranscribe subscribe list [--config <cfg>]`
+- `podtranscribe subscribe remove <url> [--config <cfg>]`
+- `podtranscribe check [--config <cfg>]`  # 检查到期订阅的新单集并处理
+- `podtranscribe install-scheduler [--interval-hours 1] [--config <cfg>]`
 
 ## 类别
 见 `src/podtranscribe/templates/_meta.yaml`：investment-finance / novel / general（兜底）。可用 `--category` 指定，否则按关键词自动判类，无命中用 general。
