@@ -1,6 +1,6 @@
 # tests/test_summary.py
 from pathlib import Path
-from podtranscribe.summary import load_meta, classify, prepare_summary
+from podtranscribe.summary import load_meta, classify, prepare_summary, chunk_transcript
 from podtranscribe.transcribers.base import Transcript
 
 def test_load_meta_has_three_categories():
@@ -71,3 +71,125 @@ def test_prepare_summary_includes_episode_metadata(tmp_path):
     content = out.read_text(encoding="utf-8")
     assert "大方谈钱" in content  # 播客名
     assert "第1期" in content  # 单集标题
+
+
+# ---- Part A: chunk_transcript ----
+
+def test_chunk_short_transcript_returns_single_chunk():
+    text = "这是一段很短的逐字稿。"
+    chunks = chunk_transcript(text, max_chars=12000)
+    assert len(chunks) == 1
+    assert chunks[0] == text
+
+
+def test_chunk_long_transcript_splits_into_multiple():
+    # Build a transcript longer than max_chars
+    para = "这是第一段话，聊投资和基金。" * 50  # ~500 chars
+    text = "\n\n".join([para] * 40)  # ~20000 chars
+    chunks = chunk_transcript(text, max_chars=5000)
+    assert len(chunks) > 1
+    for c in chunks:
+        assert len(c) <= 5000
+
+
+def test_chunk_respects_paragraph_boundaries():
+    p1 = "段落一" * 100
+    p2 = "段落二" * 100
+    text = p1 + "\n\n" + p2
+    chunks = chunk_transcript(text, max_chars=300)
+    # each paragraph is 300 chars, so they go into separate chunks
+    assert len(chunks) == 2
+    assert "段落一" in chunks[0]
+    assert "段落二" in chunks[1]
+
+
+def test_chunk_splits_long_paragraph_at_sentence_boundary():
+    # A single paragraph with many sentences, exceeding max_chars
+    sentences = ["这是第{}句话。".format(i) for i in range(200)]
+    text = "".join(sentences)  # ~2000 chars, single paragraph
+    chunks = chunk_transcript(text, max_chars=500)
+    assert len(chunks) > 1
+    for c in chunks:
+        assert len(c) <= 500
+
+
+def test_chunk_hard_splits_oversize_sentence():
+    # A single very long sentence with no punctuation
+    text = "字" * 3000
+    chunks = chunk_transcript(text, max_chars=1000)
+    assert len(chunks) == 3
+    for c in chunks:
+        assert len(c) <= 1000
+
+
+# ---- Part A: prepare_summary chunked output ----
+
+def test_prepare_summary_long_transcript_writes_directory(tmp_path):
+    """Long transcript -> summary_request/ directory with chunks."""
+    long_text = "聊投资基金和复利收益。" * 2000  # ~20000 chars
+    t = Transcript(text=long_text, segments=[])
+    out, category = prepare_summary(tmp_path, t, max_chars=5000)
+    assert category == "investment-finance"
+    # out should be the directory path
+    assert out.is_dir()
+    assert out.name == "summary_request"
+    # aggregate prompt present
+    assert (out / "00_aggregate_prompt.md").exists()
+    # chunk files present
+    chunk_files = sorted(out.glob("chunk_*.md"))
+    assert len(chunk_files) > 1
+    # no single-file summary_request.md when directory is used
+    assert not (tmp_path / "summary_request.md").exists()
+
+
+def test_prepare_summary_long_transcript_chunks_have_template(tmp_path):
+    """Each chunk file should contain template instructions + transcript chunk."""
+    long_text = "聊投资基金和复利收益。" * 2000
+    t = Transcript(text=long_text, segments=[])
+    out, _ = prepare_summary(tmp_path, t, max_chars=5000)
+    chunk_files = sorted(out.glob("chunk_*.md"))
+    first = chunk_files[0].read_text(encoding="utf-8")
+    # template content (investment-finance template has 投资)
+    assert "投资" in first
+    # the chunk is part of the transcript
+    assert "聊投资基金" in first
+
+
+def test_prepare_summary_long_transcript_aggregate_has_map_reduce_instructions(tmp_path):
+    long_text = "聊投资基金和复利收益。" * 2000
+    t = Transcript(text=long_text, segments=[])
+    out, _ = prepare_summary(tmp_path, t, max_chars=5000)
+    agg = (out / "00_aggregate_prompt.md").read_text(encoding="utf-8")
+    assert "汇总" in agg or "map-reduce" in agg.lower() or "逐块总结" in agg
+
+
+def test_prepare_summary_short_transcript_still_single_file(tmp_path):
+    """Regression: short transcript still writes single summary_request.md."""
+    t = Transcript(text="聊投资基金和复利", segments=[])
+    out, category = prepare_summary(tmp_path, t, max_chars=12000)
+    assert out.is_file()
+    assert out.name == "summary_request.md"
+    assert not (tmp_path / "summary_request").is_dir()
+
+
+# ---- Part A: summarize directory case ----
+
+from podtranscribe.summary import summarize
+
+def test_summarize_directory_returns_pending_with_mapreduce_hint(tmp_path):
+    """When summary_request/ directory exists, summarize returns pending with map-reduce hint."""
+    req_dir = tmp_path / "summary_request"
+    req_dir.mkdir()
+    (req_dir / "00_aggregate_prompt.md").write_text("aggregate prompt", encoding="utf-8")
+    (req_dir / "chunk_01.md").write_text("chunk1", encoding="utf-8")
+    (req_dir / "chunk_02.md").write_text("chunk2", encoding="utf-8")
+    result = summarize(tmp_path, runner_name="interactive-agent")
+    assert result.status == "pending"
+    assert "map" in result.message.lower() or "逐块" in result.message or "分块" in result.message
+
+
+def test_summarize_single_file_still_works(tmp_path):
+    """Regression: single-file request still works."""
+    (tmp_path / "summary_request.md").write_text("prompt", encoding="utf-8")
+    result = summarize(tmp_path, runner_name="interactive-agent")
+    assert result.status == "pending"

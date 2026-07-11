@@ -1,6 +1,7 @@
 # src/podtranscribe/summary.py
 from pathlib import Path
 from importlib.resources import files
+import re
 import yaml
 from .transcribers.base import Transcript
 from . import utils
@@ -26,7 +27,75 @@ def classify(transcript_text: str, meta: dict) -> str:
     return best
 
 
-def prepare_summary(episode_dir, transcript: Transcript, category: str | None = None):
+def chunk_transcript(text: str, max_chars: int = 12000) -> list[str]:
+    """Split transcript into chunks of at most *max_chars* characters.
+
+    Splits at paragraph boundaries (``\\n\\n``) first, then sentence boundaries
+    (``。！？.!?``).  A single sentence with no punctuation and exceeding
+    *max_chars* is hard-split at the character limit so no chunk ever exceeds it.
+    """
+    if len(text) <= max_chars:
+        return [text]
+    chunks: list[str] = []
+    current = ""
+    for para in text.split("\n\n"):
+        if current and len(current) + len(para) + 2 > max_chars:
+            chunks.append(current)
+            current = ""
+        if not current:
+            if len(para) <= max_chars:
+                current = para
+            else:
+                # Paragraph itself too long: split by sentences.
+                chunks.extend(_split_by_sentences(para, max_chars))
+                current = ""
+        else:
+            current += "\n\n" + para
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+_SENTENCE_END = re.compile(r"(?<=[。！？.!?])\s*")
+
+
+def _split_by_sentences(text: str, max_chars: int) -> list[str]:
+    """Split *text* at sentence boundaries; hard-split oversize sentences."""
+    sentences = [s for s in _SENTENCE_END.split(text) if s]
+    chunks: list[str] = []
+    current = ""
+    for sent in sentences:
+        if current and len(current) + len(sent) > max_chars:
+            chunks.append(current)
+            current = ""
+        if len(sent) <= max_chars:
+            current += sent
+        else:
+            # Sentence with no punctuation and longer than max_chars: hard split.
+            for i in range(0, len(sent), max_chars):
+                chunks.append(sent[i : i + max_chars])
+            current = ""
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _build_header(template: str, cat: dict, meta_block: str) -> str:
+    """Common prompt header used by both single-file and per-chunk outputs."""
+    return (
+        f"{template}\n\n"
+        f"{meta_block}"
+        f"【字数要求】{cat['word_range']}\n"
+        f"【类别】{cat['display_name']}\n\n"
+    )
+
+
+def prepare_summary(
+    episode_dir,
+    transcript: Transcript,
+    category: str | None = None,
+    max_chars: int = 12000,
+):
     meta = load_meta()
     if category is None:
         category = classify(transcript.text, meta)
@@ -48,11 +117,33 @@ def prepare_summary(episode_dir, transcript: Transcript, category: str | None = 
         )
     except FileNotFoundError:
         pass  # 无 episode.json（如直接单测），跳过
+
+    # ---- Long transcript: write summary_request/ directory (map-reduce) ----
+    if len(transcript.text) > max_chars:
+        out_dir = Path(episode_dir) / "summary_request"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        header = _build_header(template, cat, meta_block)
+        # Aggregate (reduce) prompt
+        aggregate_prompt = (
+            f"{header}"
+            f"【分块总结指引】\n"
+            f"本逐字稿因长度已分块存放于 chunk_01.md … chunk_N.md。\n"
+            f"请先逐块总结（map），再将各块摘要汇总成完整总结（reduce），写入 summary.md。\n"
+        )
+        (out_dir / "00_aggregate_prompt.md").write_text(aggregate_prompt, encoding="utf-8")
+        # Per-chunk files
+        for i, chunk in enumerate(chunk_transcript(transcript.text, max_chars), 1):
+            chunk_prompt = (
+                f"{header}"
+                f"【分块 {i:02d}】\n"
+                f"请总结以下逐字稿片段：\n\n{chunk}\n"
+            )
+            (out_dir / f"chunk_{i:02d}.md").write_text(chunk_prompt, encoding="utf-8")
+        return out_dir, category
+
+    # ---- Short transcript: single summary_request.md (unchanged behaviour) ----
     prompt = (
-        f"{template}\n\n"
-        f"{meta_block}"
-        f"【字数要求】{cat['word_range']}\n"
-        f"【类别】{cat['display_name']}\n\n"
+        f"{_build_header(template, cat, meta_block)}"
         f"【逐字稿】\n{transcript.text}\n"
     )
     out = Path(episode_dir) / "summary_request.md"
@@ -73,7 +164,23 @@ class SummarizeResult:
 
 
 def summarize(episode_dir, runner_name: str | None) -> SummarizeResult:
+    req_dir = Path(episode_dir) / "summary_request"
     req = Path(episode_dir) / "summary_request.md"
+    # ---- Chunked request: summary_request/ directory (map-reduce) ----
+    if req_dir.is_dir():
+        chunks = sorted(req_dir.glob("chunk_*.md"))
+        if runner_name in (None, "interactive-agent"):
+            return SummarizeResult(
+                status="pending",
+                summary_path=None,
+                message=(
+                    f"summary pending at {req_dir}; "
+                    f"read 00_aggregate_prompt.md, summarize each {len(chunks)} chunk "
+                    f"(map), then aggregate into summary.md (reduce)."
+                ),
+            )
+        raise NotImplementedError(f"runner '{runner_name}' not implemented in MVP (Plan 1).")
+    # ---- Single-file request (unchanged) ----
     if not req.exists():
         raise FileNotFoundError(f"No summary_request at {req}; run prepare-summary first.")
     if runner_name in (None, "interactive-agent"):
