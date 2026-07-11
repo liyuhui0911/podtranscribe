@@ -17,7 +17,7 @@ dependencies = [
 faster = ["faster-whisper>=1.0"]
 mlx = ["mlx-whisper"]
 whisperx = ["whisperx>=3.1"]
-api = ["openai>=1.0"]
+api = ["openai>=1.0", "dashscope>=1.10"]
 dev = ["pytest>=7.0"]
 
 [project.scripts]

@@ -2,34 +2,40 @@
 from pathlib import Path
 from .base import Transcript, Transcriber
 
+#: OpenAI Audio API hard limit for a single file (25 MB).
+_OPENAI_MAX_BYTES = 25 * 1024 * 1024
+
 
 class OpenAITranscriber(Transcriber):
-    """Transcriber backed by the OpenAI Audio API (whisper-1).
+    """Transcriber backed by the OpenAI Audio Transcription API (whisper-1).
 
-    This is a **stub**: the interface is defined but the full API call is
-    deferred to Plan 4.  Without an API key it raises ``NotImplementedError``
-    with a clear message pointing to the config.
+    Requires ``cfg.api_keys["openai"]``.  The audio file must be <= 25 MB
+    (OpenAI API hard limit); larger files should use a local backend
+    (``faster-whisper`` / ``mlx-whisper``).
     """
 
     name = "openai-api"
 
-    def __init__(self, model_size: str = "small", cfg=None, **kwargs):
+    def __init__(self, model_size: str = "whisper-1", cfg=None, **kwargs):
         self.model_size = model_size
         self.cfg = cfg
+        self._client = None
 
     def transcribe(self, audio_path: Path) -> Transcript:
-        if not self.cfg or not self.cfg.api_keys.get("openai"):
-            raise NotImplementedError(
-                "openai-api backend 需配置 api_keys.openai"
+        key = self.cfg.api_keys.get("openai", "") if self.cfg else ""
+        if not key:
+            raise ValueError("openai-api 需 api_keys.openai")
+        size = audio_path.stat().st_size
+        if size > _OPENAI_MAX_BYTES:
+            raise ValueError(
+                f"音频 {size / 1024 / 1024:.1f}MB 超过 OpenAI API 25MB 限制，"
+                f"请用本地 backend（faster-whisper / mlx-whisper）"
             )
-        try:
-            import openai  # noqa: F401
-        except ImportError:
-            raise NotImplementedError(
-                "openai-api backend 需安装 openai 包"
-                "（pip install 'podtranscribe[api]'）"
+        from openai import OpenAI
+        if self._client is None:
+            self._client = OpenAI(api_key=key)
+        with open(audio_path, "rb") as f:
+            resp = self._client.audio.transcriptions.create(
+                model="whisper-1", file=f
             )
-        # Full API call not implemented yet (Plan 4).
-        raise NotImplementedError(
-            "openai-api backend 完整 API 调用在 Plan 4 实现"
-        )
+        return Transcript(text=resp.text, segments=[])
