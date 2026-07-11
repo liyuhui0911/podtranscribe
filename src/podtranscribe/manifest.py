@@ -1,11 +1,16 @@
 # src/podtranscribe/manifest.py
 import json
 import os
+import time
 import fcntl
 from pathlib import Path
 from contextlib import contextmanager
 
 SCHEMA_VERSION = 1
+
+
+def _now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 def episode_key(platform: str, podcast_id: str, guid: str) -> str:
@@ -58,7 +63,20 @@ def set_stage(manifest_path, key: str, stage: str, status: str, error: str | Non
     with file_lock(lock):
         data = load(manifest_path)
         ep = data["episodes"].setdefault(key, {"stages": {}})
-        ep.setdefault("stages", {})[stage] = {"status": status, "error": error}
+        stages = ep.setdefault("stages", {})
+        prev = stages.get(stage, {}) or {}
+        retries = prev.get("retries", 0)
+        if status == "failed":
+            retries = prev.get("retries", 0) + 1
+        started_at = prev.get("started_at") or _now_iso()
+        finished_at = _now_iso() if status in ("succeeded", "failed") else None
+        stages[stage] = {
+            "status": status,
+            "error": error,
+            "started_at": started_at,
+            "finished_at": finished_at,
+            "retries": retries,
+        }
         save(manifest_path, data)
 
 

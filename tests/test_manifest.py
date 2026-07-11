@@ -59,3 +59,35 @@ def test_set_stage_acquires_lock_file(tmp_path):
     upsert_episode(path, "rss:feed:g1", {"title": "EP1"})
     set_stage(path, "rss:feed:g1", "download", "succeeded")
     assert (tmp_path / "manifest.lock").exists()
+
+
+def test_set_stage_records_timestamps(tmp_path):
+    path = tmp_path / "manifest.json"
+    upsert_episode(path, "rss:feed:g1", {"title": "EP1"})
+    set_stage(path, "rss:feed:g1", "download", "succeeded")
+    ep = get_episode(path, "rss:feed:g1")
+    st = ep["stages"]["download"]
+    assert st["status"] == "succeeded"
+    assert st["started_at"] is not None
+    assert st["finished_at"] is not None
+    assert st["retries"] == 0
+
+def test_set_stage_increments_retries_on_failed(tmp_path):
+    path = tmp_path / "manifest.json"
+    upsert_episode(path, "rss:feed:g1", {"title": "EP1"})
+    set_stage(path, "rss:feed:g1", "summary", "failed", error="e1")
+    set_stage(path, "rss:feed:g1", "summary", "failed", error="e2")
+    ep = get_episode(path, "rss:feed:g1")
+    st = ep["stages"]["summary"]
+    assert st["retries"] == 2
+    assert st["error"] == "e2"
+    assert st["finished_at"] is not None
+
+def test_set_stage_pending_has_no_finished_at(tmp_path):
+    path = tmp_path / "manifest.json"
+    upsert_episode(path, "rss:feed:g1", {"title": "EP1"})
+    set_stage(path, "rss:feed:g1", "summary", "pending")
+    ep = get_episode(path, "rss:feed:g1")
+    st = ep["stages"]["summary"]
+    assert st["finished_at"] is None
+    assert st["started_at"] is not None
