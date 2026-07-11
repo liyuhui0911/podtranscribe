@@ -11,6 +11,7 @@ from .sources import get_source
 from .transcribers.faster_whisper import FasterWhisperTranscriber
 from .transcribers.base import Transcript
 from . import summary
+from . import subscriptions
 
 
 def _audio_ext(url: str) -> str:
@@ -195,6 +196,42 @@ def cmd_process(args, cfg: Config) -> int:
     return 0
 
 
+def cmd_subscribe(args, cfg: Config) -> int:
+    if args.sub_action == "add":
+        if args.category is not None:
+            try:
+                cat_meta = summary.load_meta()
+            except Exception as e:
+                print(f"failed to load category templates: {e}")
+                return 1
+            slugs = [c["slug"] for c in cat_meta["categories"]]
+            if args.category not in slugs:
+                print(f"unknown category '{args.category}'; available: {slugs}")
+                return 1
+        src = get_source(args.url)
+        meta = src.fetch_podcast_meta()
+        eps = src.list_episodes()
+        last_guid = eps[0].guid if eps else None
+        try:
+            sub = subscriptions.add_subscription(
+                cfg, args.url, src.platform, meta.get("feed_url", src.feed_url),
+                args.category, args.interval, last_guid)
+        except ValueError as e:
+            print(f"subscribe add failed: {e}")
+            return 1
+        print(f"subscribed: {sub.url} (platform={sub.platform}, interval={sub.interval}, last_seen={last_guid})")
+        return 0
+    if args.sub_action == "list":
+        for s in subscriptions.load_subscriptions(cfg):
+            print(f"{s.url}  platform={s.platform}  interval={s.interval}  next={s.next_check_at}  last_seen={s.last_seen_guid}")
+        return 0
+    if args.sub_action == "remove":
+        ok = subscriptions.remove_subscription(cfg, args.url)
+        print("removed" if ok else "not found")
+        return 0 if ok else 1
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="podtranscribe")
     sub = p.add_subparsers(dest="command", required=True)
@@ -208,6 +245,12 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("summarize", parents=[parent]); s.add_argument("episode_dir"); s.set_defaults(func=cmd_summarize)
     cs = sub.add_parser("complete-summary", parents=[parent]); cs.add_argument("episode_dir"); cs.set_defaults(func=cmd_complete_summary)
     pr = sub.add_parser("process", parents=[parent]); pr.add_argument("url"); _add_selection_flags(pr); pr.set_defaults(func=cmd_process)
+    sub_cmd = sub.add_parser("subscribe", parents=[parent])
+    sub_sub = sub_cmd.add_subparsers(dest="sub_action", required=True)
+    a = sub_sub.add_parser("add", parents=[parent]); a.add_argument("url"); a.add_argument("--category", default=None); a.add_argument("--interval", default="1d")
+    sub_sub.add_parser("list", parents=[parent])
+    r = sub_sub.add_parser("remove", parents=[parent]); r.add_argument("url")
+    sub_cmd.set_defaults(func=cmd_subscribe)
     return p
 
 

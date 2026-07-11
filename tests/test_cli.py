@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 from podtranscribe import cli, manifest
+from podtranscribe.config import load_config
 
 FEED = Path(__file__).parent / "fixtures" / "sample_feed.xml"
 
@@ -229,3 +230,42 @@ def test_xiaoyuzhou_unsupported(tmp_path):
     cfg = _config_file(tmp_path)
     rc = cli.run(["download", "https://www.xiaoyuzhou.fm/podcast/abc", "--config", str(cfg)])
     assert rc == 1  # 小宇宙 graceful unsupported -> ValueError -> run() catch -> rc=1
+
+
+from podtranscribe import subscriptions as subs_mod
+
+def test_subscribe_add_list_remove(tmp_path, monkeypatch):
+    cfg = _config_file(tmp_path)
+    # 用 MULTI fixture（2 集，最新 new-ep）作为订阅源
+    MULTI = Path(__file__).parent / "fixtures" / "sample_feed_multi.xml"
+    rc = cli.run(["subscribe", "add", str(MULTI), "--category", "investment-finance",
+                  "--interval", "2d", "--config", str(cfg)])
+    assert rc == 0
+    # last_seen_guid 应是最新一集 new-ep
+    s = subs_mod.load_subscriptions(load_config(cfg))[0]
+    assert s.last_seen_guid == "new-ep"
+    assert s.interval == "2d"
+    assert s.platform == "rss"
+    # list
+    rc = cli.run(["subscribe", "list", "--config", str(cfg)])
+    assert rc == 0
+    # remove
+    rc = cli.run(["subscribe", "remove", str(MULTI), "--config", str(cfg)])
+    assert rc == 0
+    assert subs_mod.load_subscriptions(load_config(cfg)) == []
+
+
+def test_subscribe_add_bad_interval_returns_1(tmp_path):
+    cfg = _config_file(tmp_path)
+    MULTI = Path(__file__).parent / "fixtures" / "sample_feed_multi.xml"
+    rc = cli.run(["subscribe", "add", str(MULTI), "--interval", "0d", "--config", str(cfg)])
+    assert rc == 1
+    assert subs_mod.load_subscriptions(load_config(cfg)) == []
+
+
+def test_subscribe_add_bad_category_returns_1(tmp_path):
+    cfg = _config_file(tmp_path)
+    MULTI = Path(__file__).parent / "fixtures" / "sample_feed_multi.xml"
+    rc = cli.run(["subscribe", "add", str(MULTI), "--category", "nonexistent", "--config", str(cfg)])
+    assert rc == 1
+    assert subs_mod.load_subscriptions(load_config(cfg)) == []
