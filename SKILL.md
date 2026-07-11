@@ -6,7 +6,7 @@ description: 当用户给一个播客链接（RSS / Apple Podcasts）要逐字�
 # PodTranscribe
 
 ## 自检（首次使用）
-1. 跑 `podtranscribe --help`。若报 "command not found"：跑 `podtranscribe install --local`（或 `--api` / `--both`）自动建 venv + 装引擎。
+1. 跑 `podtranscribe --help`。若报 "command not found"：先在仓库根目录跑 `python -m pip install -e ".[faster]"`（macOS Apple Silicon 用 `.[mlx]`），装好 CLI 后再跑 `podtranscribe install --local`（自动建 venv + 装引擎）。
 2. 检查 config（默认 `~/Podcasts/config.yaml`）。不存在则从 `config/config.example.yaml` 复制一份再改。
 
 ## 工作流

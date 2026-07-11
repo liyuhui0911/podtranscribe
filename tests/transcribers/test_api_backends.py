@@ -24,20 +24,23 @@ from podtranscribe.transcribers import TRANSCRIBERS, get_transcriber
 
 # ---- registry ----
 
-def test_registry_has_four_backends():
+def test_registry_has_three_backends():
     names = list(TRANSCRIBERS.keys())
     assert "faster-whisper" in names
     assert "mlx-whisper" in names
     assert "openai-api" in names
-    assert "aliyun" in names
+    assert "aliyun" not in names
+    assert len(names) == 3
 
 
 def test_get_transcriber_openai_api():
     assert get_transcriber("openai-api") is OpenAITranscriber
 
 
-def test_get_transcriber_aliyun():
-    assert get_transcriber("aliyun") is AliyunTranscriber
+def test_get_transcriber_aliyun_not_registered():
+    """aliyun is experimental and not registered in TRANSCRIBERS."""
+    with pytest.raises(ValueError, match="unknown backend"):
+        get_transcriber("aliyun")
 
 
 # ---- OpenAI backend ----

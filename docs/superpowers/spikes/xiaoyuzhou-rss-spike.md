@@ -50,10 +50,11 @@ dig www.xiaoyuzhou.fm A +short  → (空)
 
 ## 决策
 
-**spike 失败——无公开可用的 RSS。**
+**本次测试环境（沙箱）未发现公开可用 RSS。**
 
-`XiaoyuzhouSource` adapter 继承 `SourceAdapter`（非 RSSSource），在
+当前实现暂不支持小宇宙原生链接。`XiaoyuzhouSource` adapter 继承 `SourceAdapter`（非 RSSSource），在
 `__init__` 和 `list_episodes` 中抛出明确 ValueError，指引用户使用 RSS/Apple 链接。
+如用户能提供播客原始 RSS URL，仍可走 RSS adapter。
 
 ## 后续
 

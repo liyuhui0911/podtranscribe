@@ -147,7 +147,9 @@ def cmd_summarize(args, cfg: Config) -> int:
         manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "summary", "failed", error=str(e))
         print(f"summarize failed: {e}")
         return 1
-    if result.status == "pending":
+    if result.status == "succeeded":
+        manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "summary", "succeeded")
+    elif result.status == "pending":
         manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "summary", "pending")
     print(result.message)
     return 0

@@ -29,7 +29,26 @@ def _cron_line(python: str, cfg_path: str, interval_hours: int) -> str:
         hour_field = f"*/{interval_hours}"
     else:
         hour_field = "0"  # >=24h 近似每天 0 点
-    return f"0 {hour_field} * * * {shlex.quote(python)} -m podtranscribe.cli check --config {shlex.quote(cfg_path)} >> /tmp/podtranscribe-check.log 2>&1"
+    return (
+        f"# podtranscribe-scheduler\n"
+        f"0 {hour_field} * * * {shlex.quote(python)} -m podtranscribe.cli check "
+        f"--config {shlex.quote(cfg_path)} >> /tmp/podtranscribe-check.log 2>&1"
+    )
+
+
+def _strip_marker_block(lines: list[str]) -> list[str]:
+    """Remove the podtranscribe-scheduler marker block (marker + next line)."""
+    result: list[str] = []
+    skip_next = False
+    for line in lines:
+        if skip_next:
+            skip_next = False
+            continue
+        if line.strip() == "# podtranscribe-scheduler":
+            skip_next = True
+            continue
+        result.append(line)
+    return result
 
 
 def install(python: str, cfg_path: str, interval_hours: int = 1) -> int:
@@ -48,10 +67,10 @@ def install(python: str, cfg_path: str, interval_hours: int = 1) -> int:
         return 0
     if system == "Linux":
         line = _cron_line(python, cfg_path, interval_hours)
-        # 读现有 crontab，替换本 label 的行，再写回
+        # 读现有 crontab，按 marker block 替换，再写回
         r = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
         existing = r.stdout if r.returncode == 0 else ""
-        lines = [l for l in existing.splitlines() if "podtranscribe.cli check" not in l]
+        lines = _strip_marker_block(existing.splitlines())
         lines.append(line)
         new_crontab = "\n".join(lines) + "\n"
         r2 = subprocess.run(["crontab", "-"], input=new_crontab, text=True, capture_output=True)
@@ -76,8 +95,11 @@ def uninstall() -> int:
     if system == "Linux":
         r = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
         existing = r.stdout if r.returncode == 0 else ""
-        lines = [l for l in existing.splitlines() if "podtranscribe.cli check" not in l]
-        subprocess.run(["crontab", "-"], input="\n".join(lines) + "\n", text=True, capture_output=True)
+        lines = _strip_marker_block(existing.splitlines())
+        r2 = subprocess.run(["crontab", "-"], input="\n".join(lines) + "\n", text=True, capture_output=True)
+        if r2.returncode != 0:
+            print(f"crontab uninstall failed: {r2.stderr.strip()}")
+            return 1
         print("removed cron entry")
         return 0
     return 1

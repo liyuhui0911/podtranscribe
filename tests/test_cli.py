@@ -67,6 +67,27 @@ def test_summarize_command_leaves_pending(tmp_path):
     assert not (ep_dir / "summary.md").exists()
 
 
+def test_summarize_command_marks_succeeded(tmp_path):
+    """When summarize returns succeeded, manifest should record summary=succeeded
+    and summary.md should exist."""
+    cfg = _config_file(tmp_path)
+    ep_dir = tmp_path / "data" / "p" / "e"; ep_dir.mkdir(parents=True)
+    (ep_dir / "summary_request.md").write_text("prompt", encoding="utf-8")
+    (ep_dir / "episode.json").write_text(json.dumps({"manifest_key": "rss:p:e"}), encoding="utf-8")
+    manifest.upsert_episode(tmp_path / "data" / "manifest.json", "rss:p:e", {"title": "EP"})
+    # Simulate the runner having written summary.md
+    (ep_dir / "summary.md").write_text("总结内容", encoding="utf-8")
+    from podtranscribe.summary import SummarizeResult
+    with patch("podtranscribe.cli.summary.summarize", return_value=SummarizeResult(
+        status="succeeded", summary_path=str(ep_dir / "summary.md"), message="summary done"
+    )):
+        rc = cli.run(["summarize", str(ep_dir), "--config", str(cfg)])
+    assert rc == 0
+    assert (ep_dir / "summary.md").exists()
+    ep = manifest.get_episode(tmp_path / "data" / "manifest.json", "rss:p:e")
+    assert ep["stages"]["summary"]["status"] == "succeeded"
+
+
 def test_process_command_runs_pipeline_and_records_stages(tmp_path, monkeypatch):
     cfg = _config_file(tmp_path)
     resp = MagicMock(); resp.iter_content.return_value = [b"audio"]; resp.raise_for_status = MagicMock()

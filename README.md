@@ -78,7 +78,7 @@ episode_dir/
 | faster-whisper | Linux/通用 | `.[faster]` | - |
 | mlx-whisper | macOS (Apple Silicon) | `.[mlx]` | - |
 | openai-api | OpenAI Whisper API | `.[api]` | 25MB 文件限制 |
-| aliyun | 阿里云 Paraformer | `.[api]` | 需公开 HTTPS URL |
+| aliyun | 阿里云 Paraformer | `.[api]` | 实验性，当前 CLI 不支持本地文件（需公开 HTTPS URL） |
 
 `config.default_backend` 指定使用哪个。
 
