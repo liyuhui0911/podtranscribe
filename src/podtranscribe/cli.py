@@ -8,7 +8,7 @@ from .paths import slugify, episode_dir, episode_slug
 from . import manifest
 from . import utils
 from .sources import get_source
-from .transcribers.faster_whisper import FasterWhisperTranscriber
+from .transcribers import get_transcriber
 from .transcribers.base import Transcript
 from . import summary
 from . import subscriptions
@@ -104,16 +104,14 @@ def cmd_download(args, cfg: Config) -> int:
 
 
 def cmd_transcribe(args, cfg: Config) -> int:
-    if cfg.default_backend != "faster-whisper":
-        print(f"backend '{cfg.default_backend}' 暂不支持（v1 只支持 faster-whisper；完整 backend registry 在 Plan 3）")
-        return 1
     ep_dir = Path(args.episode_dir)
+    TranscriberCls = get_transcriber(cfg.default_backend)
     emeta = utils.read_episode_meta(ep_dir)
     audio = next((f for f in ep_dir.iterdir() if f.name.startswith("audio")), None)
     if not audio:
         print("No audio file in episode dir."); return 1
     try:
-        transcriber = FasterWhisperTranscriber(model_size=cfg.whisper_model_size)
+        transcriber = TranscriberCls(model_size=cfg.whisper_model_size, cfg=cfg)
         t = transcriber.transcribe(audio)
     except Exception as e:
         manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "transcribe", "failed", error=str(e))

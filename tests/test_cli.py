@@ -226,6 +226,50 @@ def test_transcribe_rejects_unsupported_backend(tmp_path):
     assert rc == 1
 
 
+def test_transcribe_uses_registry_default_backend(tmp_path, monkeypatch):
+    """cmd_transcribe should use get_transcriber(cfg.default_backend) instead of
+    hardcoding FasterWhisperTranscriber."""
+    cfg = _config_file(tmp_path)
+    # Set up episode dir with audio + episode.json
+    ep_dir = tmp_path / "data" / "p" / "e"
+    ep_dir.mkdir(parents=True)
+    (ep_dir / "audio.mp3").write_bytes(b"audio")
+    (ep_dir / "episode.json").write_text(json.dumps({"manifest_key": "rss:p:e"}), encoding="utf-8")
+    manifest.upsert_episode(tmp_path / "data" / "manifest.json", "rss:p:e", {"title": "EP"})
+
+    # Patch get_transcriber to track which name was requested
+    from podtranscribe import cli as cli_mod
+    from podtranscribe.transcribers.faster_whisper import FasterWhisperTranscriber
+    requested_names = []
+    def fake_get_transcriber(name):
+        requested_names.append(name)
+        return FasterWhisperTranscriber
+    monkeypatch.setattr(cli_mod, "get_transcriber", fake_get_transcriber)
+
+    fake_transcript = MagicMock(); fake_transcript.text = "hello"; fake_transcript.segments = []
+    with patch.object(FasterWhisperTranscriber, "transcribe", return_value=fake_transcript):
+        rc = cli.run(["transcribe", str(ep_dir), "--config", str(cfg)])
+    assert rc == 0
+    assert requested_names == ["faster-whisper"]
+
+
+def test_transcribe_mlx_backend_via_registry(tmp_path, monkeypatch):
+    """cmd_transcribe with default_backend=mlx-whisper should use MlxWhisperTranscriber."""
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"data_dir: {tmp_path / 'data'}\ndefault_backend: mlx-whisper\nwhisper_model_size: small\nrunner: interactive-agent\n", encoding="utf-8")
+    ep_dir = tmp_path / "data" / "p" / "e"
+    ep_dir.mkdir(parents=True)
+    (ep_dir / "audio.mp3").write_bytes(b"audio")
+    (ep_dir / "episode.json").write_text(json.dumps({"manifest_key": "rss:p:e"}), encoding="utf-8")
+    manifest.upsert_episode(tmp_path / "data" / "manifest.json", "rss:p:e", {"title": "EP"})
+
+    fake_transcript = MagicMock(); fake_transcript.text = "mlx result"; fake_transcript.segments = []
+    with patch("podtranscribe.transcribers.mlx_whisper.MlxWhisperTranscriber.transcribe", return_value=fake_transcript):
+        rc = cli.run(["transcribe", str(ep_dir), "--config", str(cfg)])
+    assert rc == 0
+    assert (ep_dir / "transcript.md").read_text(encoding="utf-8") == "mlx result"
+
+
 def test_xiaoyuzhou_unsupported(tmp_path):
     cfg = _config_file(tmp_path)
     rc = cli.run(["download", "https://www.xiaoyuzhou.fm/podcast/abc", "--config", str(cfg)])

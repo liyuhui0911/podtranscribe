@@ -6,10 +6,12 @@ from .base import Transcript, Transcriber
 class FasterWhisperTranscriber(Transcriber):
     name = "faster-whisper"
 
-    def __init__(self, model_size: str = "small", device: str = "auto", compute_type: str = "default"):
+    def __init__(self, model_size: str = "small", device: str = "auto",
+                 compute_type: str = "default", cfg=None, **kwargs):
         self.model_size = model_size
         self.device = device
         self.compute_type = compute_type
+        self.cfg = cfg
         self._model = None
 
     def _load(self):
