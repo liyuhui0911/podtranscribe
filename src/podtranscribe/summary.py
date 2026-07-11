@@ -172,13 +172,33 @@ class SummarizeResult:
     message: str
 
 
-def summarize(episode_dir, runner_name: str | None) -> SummarizeResult:
+def summarize(episode_dir, runner_name: str | None, cfg=None) -> SummarizeResult:
+    """Run the summary runner on the prepared ``summary_request``.
+
+    - Single-file request (``summary_request.md``): ``runner.run(prompt)`` -> write
+      ``summary.md``.
+    - Chunked request (``summary_request/`` dir): map each ``chunk_N.md`` ->
+      ``chunk_N.summary.md`` (skipped if already exists, so the run is resumable);
+      then reduce: aggregate prompt + all chunk summaries -> ``summary.md``.
+    - ``interactive-agent`` / ``None`` runner: leave ``pending`` (the host agent
+      does the summarization itself).
+
+    Args:
+        episode_dir: Path to the episode directory.
+        runner_name: Name of the runner to use (or ``None`` for interactive).
+        cfg: Config object (required for non-interactive runners).
+    """
     req_dir = Path(episode_dir) / "summary_request"
     req = Path(episode_dir) / "summary_request.md"
-    # ---- Chunked request: summary_request/ directory (map-reduce) ----
-    if req_dir.is_dir():
-        chunks = sorted(req_dir.glob("chunk_*.md"))
-        if runner_name in (None, "interactive-agent"):
+    if not req.exists() and not req_dir.is_dir():
+        raise FileNotFoundError(
+            f"No summary_request at {req} or {req_dir}; run prepare-summary first."
+        )
+
+    # ---- interactive-agent: leave pending ----
+    if runner_name in (None, "interactive-agent"):
+        if req_dir.is_dir():
+            chunks = [f for f in req_dir.glob("chunk_*.md") if not f.name.endswith(".summary.md")]
             return SummarizeResult(
                 status="pending",
                 summary_path=None,
@@ -188,15 +208,44 @@ def summarize(episode_dir, runner_name: str | None) -> SummarizeResult:
                     f"(map), then aggregate into summary.md (reduce)."
                 ),
             )
-        raise NotImplementedError(f"runner '{runner_name}' not implemented in MVP (Plan 1).")
-    # ---- Single-file request (unchanged) ----
-    if not req.exists():
-        raise FileNotFoundError(f"No summary_request at {req}; run prepare-summary first.")
-    if runner_name in (None, "interactive-agent"):
         return SummarizeResult(
             status="pending",
             summary_path=None,
             message=f"summary pending at {req}; read it and write summary.md (interactive-agent runner).",
         )
-    # 子进程/API runner 在 Plan 4 加。
-    raise NotImplementedError(f"runner '{runner_name}' not implemented in MVP (Plan 1).")
+
+    # ---- auto-runner: delegate to the configured runner ----
+    from .runners import get_runner
+    runner = get_runner(runner_name, cfg)
+
+    if req_dir.is_dir():
+        # ---- map: summarize each chunk (skip existing -> resumable) ----
+        # NOTE: glob("chunk_*.md") also matches "chunk_01.summary.md", so filter.
+        chunks = sorted(
+            f for f in req_dir.glob("chunk_*.md") if not f.name.endswith(".summary.md")
+        )
+        for chunk in chunks:
+            summary_file = chunk.with_suffix(".summary.md")  # chunk_01.summary.md
+            if summary_file.exists():
+                continue  # already done, skip (resumable)
+            chunk_prompt = chunk.read_text(encoding="utf-8")
+            result = runner.run(chunk_prompt)
+            summary_file.write_text(result, encoding="utf-8")
+        # ---- reduce: aggregate prompt + all chunk summaries ----
+        chunk_summaries = [
+            f.read_text(encoding="utf-8")
+            for f in sorted(req_dir.glob("chunk_*.summary.md"))
+        ]
+        agg_prompt = (req_dir / "00_aggregate_prompt.md").read_text(encoding="utf-8")
+        agg_prompt += "\n\n---\n\n" + "\n\n---\n\n".join(chunk_summaries)
+        summary_text = runner.run(agg_prompt)
+    else:
+        summary_text = runner.run(req.read_text(encoding="utf-8"))
+
+    out = Path(episode_dir) / "summary.md"
+    out.write_text(summary_text, encoding="utf-8")
+    return SummarizeResult(
+        status="succeeded",
+        summary_path=str(out),
+        message="summary done",
+    )

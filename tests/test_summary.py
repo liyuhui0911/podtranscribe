@@ -1,5 +1,6 @@
 # tests/test_summary.py
 from pathlib import Path
+from unittest.mock import patch
 from podtranscribe.summary import load_meta, classify, prepare_summary, chunk_transcript
 from podtranscribe.transcribers.base import Transcript
 
@@ -51,11 +52,88 @@ def test_summarize_missing_request_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         summarize(tmp_path, runner_name="interactive-agent")
 
-def test_summarize_unknown_runner_not_implemented(tmp_path):
+
+def test_summarize_unknown_runner_raises_value_error(tmp_path):
+    """Unknown runner now raises ValueError (not NotImplementedError) via get_runner."""
     import pytest
     _make_request(tmp_path)
-    with pytest.raises(NotImplementedError):
-        summarize(tmp_path, runner_name="claude-cli")
+    from podtranscribe.config import Config
+    with pytest.raises(ValueError, match="unknown runner"):
+        summarize(tmp_path, runner_name="nope", cfg=Config())
+
+
+def test_summarize_single_file_with_mock_runner(tmp_path):
+    """Single-file request + mock runner -> writes summary.md."""
+    from unittest.mock import MagicMock
+    from podtranscribe.config import Config
+    _make_request(tmp_path)
+    cfg = Config()
+    # mock get_runner to return a runner whose run() returns a fixed string
+    fake_runner = MagicMock()
+    fake_runner.run.return_value = "GENERATED SUMMARY"
+    with patch("podtranscribe.runners.get_runner", return_value=fake_runner):
+        result = summarize(tmp_path, runner_name="openai-api", cfg=cfg)
+    assert result.status == "succeeded"
+    summary_md = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert summary_md == "GENERATED SUMMARY"
+    # runner.run was called with the request content
+    fake_runner.run.assert_called_once_with("prompt")
+
+
+def test_summarize_chunked_with_mock_runner(tmp_path):
+    """Chunked request + mock runner -> chunk_N.summary.md + summary.md."""
+    from unittest.mock import MagicMock, call
+    from podtranscribe.config import Config
+    req_dir = tmp_path / "summary_request"
+    req_dir.mkdir()
+    (req_dir / "00_aggregate_prompt.md").write_text("AGG PROMPT", encoding="utf-8")
+    (req_dir / "chunk_01.md").write_text("chunk1 content", encoding="utf-8")
+    (req_dir / "chunk_02.md").write_text("chunk2 content", encoding="utf-8")
+
+    cfg = Config()
+    fake_runner = MagicMock()
+    # map: 2 calls (chunk1, chunk2); reduce: 1 call (aggregate)
+    fake_runner.run.side_effect = ["sum1", "sum2", "FINAL SUMMARY"]
+    with patch("podtranscribe.runners.get_runner", return_value=fake_runner):
+        result = summarize(tmp_path, runner_name="openai-api", cfg=cfg)
+    assert result.status == "succeeded"
+    # chunk summaries written
+    assert (req_dir / "chunk_01.summary.md").read_text(encoding="utf-8") == "sum1"
+    assert (req_dir / "chunk_02.summary.md").read_text(encoding="utf-8") == "sum2"
+    # final summary written
+    assert (tmp_path / "summary.md").read_text(encoding="utf-8") == "FINAL SUMMARY"
+    # 3 calls: 2 chunks + 1 reduce
+    assert fake_runner.run.call_count == 3
+    # reduce call should contain aggregate prompt + chunk summaries
+    reduce_arg = fake_runner.run.call_args_list[2].args[0]
+    assert "AGG PROMPT" in reduce_arg
+    assert "sum1" in reduce_arg
+    assert "sum2" in reduce_arg
+
+
+def test_summarize_chunked_skips_existing_summary(tmp_path):
+    """Resumable: existing chunk_N.summary.md is skipped."""
+    from unittest.mock import MagicMock
+    from podtranscribe.config import Config
+    req_dir = tmp_path / "summary_request"
+    req_dir.mkdir()
+    (req_dir / "00_aggregate_prompt.md").write_text("AGG", encoding="utf-8")
+    (req_dir / "chunk_01.md").write_text("chunk1", encoding="utf-8")
+    (req_dir / "chunk_02.md").write_text("chunk2", encoding="utf-8")
+    # chunk_01 already summarized
+    (req_dir / "chunk_01.summary.md").write_text("existing sum1", encoding="utf-8")
+
+    cfg = Config()
+    fake_runner = MagicMock()
+    fake_runner.run.side_effect = ["sum2", "FINAL"]  # only chunk_02 + reduce
+    with patch("podtranscribe.runners.get_runner", return_value=fake_runner):
+        result = summarize(tmp_path, runner_name="openai-api", cfg=cfg)
+    assert result.status == "succeeded"
+    # only 2 calls: 1 chunk (chunk_02) + 1 reduce (chunk_01 skipped)
+    assert fake_runner.run.call_count == 2
+    # existing summary preserved
+    assert (req_dir / "chunk_01.summary.md").read_text(encoding="utf-8") == "existing sum1"
+    assert (req_dir / "chunk_02.summary.md").read_text(encoding="utf-8") == "sum2"
 
 
 def test_prepare_summary_includes_episode_metadata(tmp_path):

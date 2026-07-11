@@ -142,7 +142,7 @@ def cmd_summarize(args, cfg: Config) -> int:
     ep_dir = Path(args.episode_dir)
     emeta = utils.read_episode_meta(ep_dir)
     try:
-        result = summary.summarize(ep_dir, cfg.runner)
+        result = summary.summarize(ep_dir, cfg.runner, cfg=cfg)
     except Exception as e:
         manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "summary", "failed", error=str(e))
         print(f"summarize failed: {e}")
