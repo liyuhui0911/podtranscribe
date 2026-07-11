@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 仓库根目录**就是** skill 根目录。skill 由 `SKILL.md`（薄指引）+ Python 脚本组成；运行时数据、venv、模型缓存都在仓库外（见下文）。**不绑定 Claude**：总结由可配置的 LLM runner 完成，Claude / Codex / 直接 API / 自定义命令都只是可选 runner。任何能跑 shell 命令 + 读写文件的 agent 平台（含国产平台如 Coze/Dify/扣子）都能用；每个平台一份薄入口文件（`SKILL.md` / `AGENTS.md` / `agents/openai.yaml` / `platform/generic-system-prompt.md`），加平台不改代码。
 
-**状态：Plan 1-4 全部完成。** RSS/Apple 下载 + faster-whisper/mlx-whisper/openai-api 转写（aliyun 实验性、未注册）+ 长逐字稿分块(map-reduce) + 订阅/调度 + 4 个 runner（interactive-agent/openai-api/custom-command/claude-cli）+ 10 类模板 + 小宇宙已支持（解析 xiaoyuzhoufm.com 页面 __NEXT_DATA__） + 开源打包（LICENSE/agents/platform/），192 测试过、真实冒烟通过。权威设计见 [spec v4](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)；计划见 [Plan 1](docs/superpowers/plans/2026-07-10-podtranscribe-mvp-pipeline.md) / [Plan 2](docs/superpowers/plans/2026-07-10-podtranscribe-subscriptions-scheduling.md) / [Plan 3](docs/superpowers/plans/2026-07-10-podtranscribe-chunking-backends.md) / [Plan 4](docs/superpowers/plans/2026-07-10-podtranscribe-plan4-runners-templates-packaging.md)。构建/测试见下文。
+**状态：Plan 1-4 全部完成。** RSS/Apple 下载 + faster-whisper/mlx-whisper/openai-api 转写（aliyun 实验性、未注册）+ 长逐字稿分块(map-reduce) + 订阅/调度 + 4 个 runner（interactive-agent/openai-api/custom-command/claude-cli）+ 10 类模板 + 小宇宙已支持（解析 xiaoyuzhoufm.com 页面 __NEXT_DATA__） + 开源打包（LICENSE/agents/platform/），195 测试过、真实冒烟通过。权威设计见 [spec v4](docs/superpowers/specs/2026-07-10-podcast-transcribe-skill-design.md)；计划见 [Plan 1](docs/superpowers/plans/2026-07-10-podtranscribe-mvp-pipeline.md) / [Plan 2](docs/superpowers/plans/2026-07-10-podtranscribe-subscriptions-scheduling.md) / [Plan 3](docs/superpowers/plans/2026-07-10-podtranscribe-chunking-backends.md) / [Plan 4](docs/superpowers/plans/2026-07-10-podtranscribe-plan4-runners-templates-packaging.md)。构建/测试见下文。
 
 ## 通用编码规则
 
@@ -31,7 +31,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 **总结流水线**（解决长逐字稿超上下文 + 可恢复）：`prepare-summary` 按模板生成请求包，逐字稿过长则按说话人/时间边界切块 map-reduce（`summary_request/` 目录）；`summary_status` 状态机 `pending/running/succeeded/failed`，failed 可重试。
 
 **可插拔 adapter**（加平台/引擎 = 加 adapter，不动核心）：
-- `src/podtranscribe/sources/`：`rss`（主力）、`apple`（经 iTunes Lookup API 换 RSS）、`xiaoyuzhou`（隔离、spike 失败、graceful unsupported）。
+- `src/podtranscribe/sources/`：`rss`（主力）、`apple`（经 iTunes Lookup API 换 RSS）、`xiaoyuzhou`（已支持，解析 xiaoyuzhoufm.com 页面 `__NEXT_DATA__`）。
 - `src/podtranscribe/transcribers/`：faster-whisper、mlx-whisper、openai-api（Whisper Audio API + 25MB 限制）。aliyun 实验性未注册（需手动 HTTPS URL）。WhisperX 未实现。
 
 **skill 目录 vs. 数据目录**：仓库只放代码、模板、配置模板。运行时输出进 `data_dir`（默认 `~/Podcasts/`）；venv 和模型缓存放 `cache_dir`（默认 `~/.cache/podtranscribe`）。三者都 gitignore，不进仓库。
@@ -51,7 +51,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 构建与测试
 
 - 开发安装：`pip install -e ".[dev]"`（核心 + 测试依赖；真实转写加 `,faster`）
-- 跑全部单测：`pytest -v`（无网络，187 passed + 2 skipped）
+- 跑全部单测：`pytest -v`（无网络，195 passed + 3 skipped）
 - 跑单个测试：`pytest tests/path/test_x.py::test_name -v`
 - 含真实 RSS 集成测试：`RUN_INTEGRATION=1 pytest -v`
 
@@ -59,7 +59,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 关键约定/不变式
 
-- **小宇宙 adapter**：spike 已做（2026-07-10），本次测试环境未发现公开 RSS -> graceful unsupported（清晰报错指引用 RSS/Apple）。adapter 隔离，不影响主流程。
+- **小宇宙 adapter**：已支持。解析 `xiaoyuzhoufm.com` 页面 `__NEXT_DATA__` 提取音频 URL + 元信息（spike 初测 `xiaoyuzhou.fm` 域名无解析，后纠正为 `xiaoyuzhoufm.com` 实现）。adapter 隔离，不影响 RSS/Apple。
 - 默认转写 backend 是本地的；API backend 缺 key 时降级为明确的"请配置 key"提示，不自动换别的结果。
 - 通知默认开；订阅基线 = `subscribe add` 时当前最新单集（之后只处理更新的）。
 - 测试：adapter/runner/分块 单测 + 一个真实 RSS 集成测试；skill 行为测试按 `writing-skills` TDD。见 spec §11。
