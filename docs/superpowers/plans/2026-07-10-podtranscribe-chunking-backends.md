@@ -31,7 +31,7 @@ Plan 3 覆盖三个主题：
 
 ```
 ~/.cache/podtranscribe/venv/bin/python -m pytest -q
-135 passed, 2 skipped in 0.25s
+130 passed, 2 skipped in 0.25s
 ```
 
 新增测试：`test_summary.py` 的分块/目录输出/旧产物清理测试，`test_registry.py` 的 registry 测试，`test_installer.py` 的本地安装测试，`test_cli.py` 的 mlx-whisper backend + install 命令测试。

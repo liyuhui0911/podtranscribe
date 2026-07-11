@@ -1,14 +1,12 @@
-# PodTranscribe 小宇宙+Runners+模板+打包实现计划（Plan 4）
+# PodTranscribe Plan 4（Runners+模板+小宇宙+API backend+打包）v2
 
-> **给执行 agent：** 必需子技能：superpowers:subagent-driven-development 或 superpowers:executing-plans。步骤用 `- [ ]` 跟踪。
+> **给执行 agent：** superpowers:subagent-driven-development 或 executing-plans。`- [ ]` 跟踪。
 
-**目标：** 补全剩余功能：summary runner（openai-api/custom-command/claude-cli，让 check 能自动出总结）、10 类模板、小宇宙 adapter（spike + graceful/API）、API 转写 backend（openai-api/aliyun 真实现）、开源包装文件（LICENSE/agents/openai.yaml/platform/）。
+**目标：** 补全：summary runner（openai-api/custom-command/claude-cli）、10 类模板、小宇宙 spike+adapter、API 转写 backend（openai-api/aliyun 真实现）、installer 恢复 API 安装、开源包装。
 
-**架构：** runner 抽象（spec §4）：`run(prompt) -> str`，CLI 编排分块 map-reduce。runner 注册表（类似 TRANSCRIBERS）。小宇宙 adapter 先 spike 验证 RSS，无则 graceful unsupported。API 转写 backend 真实现（OpenAI Audio API + 阿里云 Paraformer）。
+**架构：** runner `run(prompt)->str`，CLI 编排 map-reduce（中间产物可恢复）。runner config 结构化 `runners:` section。小宇宙先 spike 产出文档，无论成功失败都建隔离 adapter。API backend 处理文件大小限制。
 
-**技术栈：** Python ≥3.10，`openai`（Chat API + Audio API）、`dashscope`（阿里云）、subprocess（custom-command/claude-cli）。
-
-**venv 约定：** `~/.cache/podtranscribe/venv`。跑测试 `~/.cache/podtranscribe/venv/bin/python -m pytest`。工作目录 `/Users/vincent/Documents/PodTranscribe`。
+**venv：** `~/.cache/podtranscribe/venv`。测试 `~/.cache/podtranscribe/venv/bin/python -m pytest`。工作目录 `/Users/vincent/Documents/PodTranscribe`。当前基线 **130 passed + 2 skipped**。
 
 ---
 
@@ -18,44 +16,57 @@
 src/podtranscribe/
 ├── runners/
 │   ├── __init__.py            # 修改：RUNNERS 注册表 + get_runner(name, cfg)
-│   ├── base.py                # 不变
-│   ├── interactive_agent.py    # 不变
 │   ├── openai_api.py           # 新建：OpenAI Chat API runner
-│   ├── custom_command.py       # 新建：subprocess runner
-│   └── claude_cli.py           # 新建：claude -p runner
+│   ├── custom_command.py       # 新建：shlex.split + shell=False
+│   └── claude_cli.py           # 新建
 ├── sources/
-│   └── xiaoyuzhou.py          # 新建：小宇宙 adapter（spike 后定）
+│   └── xiaoyuzhou.py          # 新建：隔离 adapter（spike 后定内容）
 ├── transcribers/
-│   ├── openai_api.py           # 修改：真实现 OpenAI Audio API（不再 stub）
-│   └── aliyun_paraformer.py    # 修改：真实现阿里云 Paraformer（不再 stub）
-├── summary.py                  # 修改：summarize() 用 runner 产出 summary.md（单段 + map-reduce）
-└── templates/
-    ├── _meta.yaml              # 修改：10 类 + general
-    ├── business-management.md  # 新建
-    ├── philosophy.md           # 新建
-    ├── psychology-growth.md    # 新建
-    ├── history-biography.md    # 新建
-    ├── social-science.md       # 新建
-    ├── science-tech.md         # 新建
-    ├── education-learning.md  # 新建
-    └── health-lifestyle.md     # 新建
+│   ├── openai_api.py           # 修改：真实现 OpenAI Audio API
+│   └── aliyun_paraformer.py    # 修改：真实现 dashscope Transcription
+│   └── __init__.py             # 修改：注册 openai-api + aliyun 回 TRANSCRIBERS
+├── summary.py                  # 修改：summarize() 用 runner + map-reduce 中间产物
+├── config.py                   # 修改：结构化 runners config
+└── templates/                  # 修改：_meta.yaml 10类 + 新建 8 模板
+docs/superpowers/spikes/
+└── xiaoyuzhou-rss-spike.md    # 新建：spike 记录
+agents/openai.yaml              # 新建：skill-creator 规范格式
+platform/generic-system-prompt.md # 新建
+LICENSE                         # 新建：MIT
 ```
-
-**新建仓库根文件**：`LICENSE`、`agents/openai.yaml`、`platform/generic-system-prompt.md`
 
 ---
 
-## 任务 1：Runner 注册表 + openai-api runner
+## 任务 1：Runner 注册表 + 结构化 config + openai-api runner
 
-**文件：**
-- 修改：`src/podtranscribe/runners/__init__.py`
-- 创建：`src/podtranscribe/runners/openai_api.py`
-- 测试：`tests/runners/test_openai_api.py`
+**文件：** `runners/__init__.py`（修改）、`runners/openai_api.py`（新建）、`config.py`（修改）、`tests/runners/test_openai_api.py`（新建）
 
-**实现：**
+**config 改成结构化 `runners:` section**（点4）：
+```yaml
+runner: openai-api
+runners:
+  openai-api:
+    model: gpt-4o-mini
+    timeout_seconds: 300
+  custom-command:
+    command: "cat"  # 示例
+    timeout_seconds: 300
+    shell: false
+  claude-cli:
+    command: claude
+    timeout_seconds: 300
+```
 
-`runners/__init__.py` 加注册表：
+Config dataclass 加 `runners_config: dict = field(default_factory=dict)`。`load_config` 读 `runners:` section。
+
+`runners/__init__.py`：
 ```python
+from .base import Runner
+from .interactive_agent import InteractiveAgentRunner
+from .openai_api import OpenAIAPIRunner
+from .custom_command import CustomCommandRunner
+from .claude_cli import ClaudeCLIRunner
+
 RUNNERS = {
     "interactive-agent": InteractiveAgentRunner,
     "openai-api": OpenAIAPIRunner,
@@ -70,16 +81,16 @@ def get_runner(name: str, cfg) -> Runner:
     return cls(cfg)
 ```
 
-`runners/openai_api.py`：
+`runners/openai_api.py`（点4 结构化 config）：
 ```python
 class OpenAIAPIRunner(Runner):
-    """OpenAI Chat API runner。run(prompt) -> summary text。"""
     name = "openai-api"
-
     def __init__(self, cfg):
         self.cfg = cfg
+        rc = cfg.runners_config.get("openai-api", {})
+        self.model = rc.get("model", "gpt-4o-mini")
+        self.timeout = rc.get("timeout_seconds", 300)
         self._client = None
-
     def run(self, prompt: str) -> str:
         key = self.cfg.api_keys.get("openai", "")
         if not key:
@@ -88,170 +99,162 @@ class OpenAIAPIRunner(Runner):
         if self._client is None:
             self._client = OpenAI(api_key=key)
         resp = self._client.chat.completions.create(
-            model=self.cfg.runner_model or "gpt-4o-mini",
+            model=self.model,
             messages=[{"role": "user", "content": prompt}],
+            timeout=self.timeout,
         )
         return resp.choices[0].message.content
 ```
 
-Config 加 `runner_model: str = ""`（可选，默认 gpt-4o-mini）。
-
-**测试**：mock OpenAI client，验证 run() 返回总结文本；无 key 抛 ValueError。跑 `openai` 包未装时懒加载（类似 faster_whisper mock）。
+**测试**：mock OpenAI client，验证 run() 返回文本；无 key 抛 ValueError。
 
 ---
 
-## 任务 2：custom-command runner
+## 任务 2：custom-command runner（shlex.split + shell=False）（点5）
 
-**文件：**
-- 创建：`src/podtranscribe/runners/custom_command.py`
-- 测试：`tests/runners/test_custom_command.py`
+**文件：** `runners/custom_command.py`（新建）、`tests/runners/test_custom_command.py`
 
 ```python
+import shlex, subprocess
+from .base import Runner
+
 class CustomCommandRunner(Runner):
-    """用户自定义命令：prompt 经 stdin 传入，stdout 返回总结。"""
     name = "custom-command"
-
     def __init__(self, cfg):
-        self.cmd = cfg.runner_command  # config 新增字段
-
+        rc = cfg.runners_config.get("custom-command", {})
+        self.command = rc.get("command", "")
+        self.timeout = rc.get("timeout_seconds", 300)
+        self.shell = rc.get("shell", False)
     def run(self, prompt: str) -> str:
-        if not self.cmd:
-            raise ValueError("custom-command runner 需要 config runner_command")
-        result = subprocess.run(
-            self.cmd, shell=True, input=prompt, capture_output=True, text=True, timeout=300
-        )
+        if not self.command:
+            raise ValueError("custom-command runner 需要 runners.custom-command.command")
+        if self.shell:
+            result = subprocess.run(self.command, shell=True, input=prompt,
+                                   capture_output=True, text=True, timeout=self.timeout)
+        else:
+            args = shlex.split(self.command)
+            result = subprocess.run(args, input=prompt, capture_output=True,
+                                   text=True, timeout=self.timeout)
         if result.returncode != 0:
-            raise RuntimeError(f"custom-command failed: {result.stderr}")
+            raise RuntimeError(f"custom-command failed (rc={result.returncode}): {result.stderr}")
         return result.stdout
 ```
 
-Config 加 `runner_command: str = ""`。
-
-**测试**：mock subprocess，验证 stdin/stdout；无 command 抛 ValueError。
+**测试**：mock subprocess，验证 shlex.split（非 shell）；shell=True 模式；无 command 抛 ValueError。
 
 ---
 
 ## 任务 3：claude-cli runner
 
-**文件：**
-- 创建：`src/podtranscribe/runners/claude_cli.py`
-- 测试：`tests/runners/test_claude_cli.py`
+**文件：** `runners/claude_cli.py`（新建）、`tests/runners/test_claude_cli.py`
 
 ```python
+import subprocess
+from .base import Runner
+
 class ClaudeCLIRunner(Runner):
-    """调 claude CLI headless：claude -p '<prompt>'。"""
     name = "claude-cli"
-
     def __init__(self, cfg):
-        self.cfg = cfg
-
+        rc = cfg.runners_config.get("claude-cli", {})
+        self.command = rc.get("command", "claude")
+        self.timeout = rc.get("timeout_seconds", 300)
     def run(self, prompt: str) -> str:
         result = subprocess.run(
-            ["claude", "-p", prompt], capture_output=True, text=True, timeout=300
+            [self.command, "-p", prompt],
+            capture_output=True, text=True, timeout=self.timeout
         )
         if result.returncode != 0:
             raise RuntimeError(f"claude-cli failed: {result.stderr}")
         return result.stdout
 ```
 
-**测试**：mock subprocess，验证 `claude -p` 被调用。
+**测试**：mock subprocess，验证 `claude -p <prompt>` 被调用。
 
 ---
 
-## 任务 4：summarize() 用 runner 产出 summary.md
+## 任务 4：summarize() 用 runner + map-reduce 中间产物（点9）
 
-**文件：**
-- 修改：`src/podtranscribe/summary.py`
-- 测试：`tests/test_summary.py`（追加）
+**文件：** `summary.py`（修改）、`cli.py`（修改 cmd_summarize 传 cfg）、`tests/test_summary.py`（追加）
 
-**实现**：改 `summarize()` 对非 interactive-agent runner：
-- **单段**（`summary_request.md`）：读 prompt -> `runner.run(prompt)` -> 写 `summary.md` -> 返回 `succeeded`。
-- **分块**（`summary_request/`）：map（每块 `runner.run`）-> reduce（`runner.run(aggregate_prompt + chunk_summaries)`）-> 写 `summary.md` -> `succeeded`。
-- interactive-agent 保持现有行为（pending）。
+**map-reduce 带中间文件**（点9）：
+- 单段（`summary_request.md`）：`runner.run(prompt)` -> 写 `summary.md` -> succeeded。
+- 分块（`summary_request/`）：
+  - map：每块 `runner.run(chunk_N.md 内容)` -> 写 `summary_request/chunk_N.summary.md`（已有则跳过，可恢复）。
+  - reduce：`runner.run(00_aggregate_prompt.md 内容 + 所有 chunk_N.summary.md)` -> 写 `summary.md` -> succeeded。
+- interactive-agent：保持 pending。
 
 ```python
 def summarize(episode_dir, runner_name, cfg=None):
-    ...
+    req = Path(episode_dir) / "summary_request.md"
+    req_dir = Path(episode_dir) / "summary_request"
+    if not req.exists() and not req_dir.is_dir():
+        raise FileNotFoundError(...)
     if runner_name in (None, "interactive-agent"):
         return SummarizeResult(status="pending", ...)
     runner = get_runner(runner_name, cfg)
-    req_dir = Path(episode_dir) / "summary_request"
     if req_dir.is_dir():
-        # map-reduce
-        chunk_summaries = []
-        for chunk_file in sorted(req_dir.glob("chunk_*.md")):
-            chunk_prompt = chunk_file.read_text(encoding="utf-8")
-            chunk_summaries.append(runner.run(chunk_prompt))
+        # map: 每块
+        for chunk in sorted(req_dir.glob("chunk_*.md")):
+            summary_file = chunk.with_suffix(".summary.md")  # chunk_01.summary.md
+            if summary_file.exists():
+                continue  # 已完成，跳过（可恢复）
+            chunk_prompt = chunk.read_text(encoding="utf-8")
+            result = runner.run(chunk_prompt)
+            summary_file.write_text(result, encoding="utf-8")
+        # reduce
+        chunk_summaries = [f.read_text(encoding="utf-8")
+                          for f in sorted(req_dir.glob("chunk_*.summary.md"))]
         agg_prompt = (req_dir / "00_aggregate_prompt.md").read_text(encoding="utf-8")
-        agg_prompt += "\n\n" + "\n\n---\n\n".join(chunk_summaries)
+        agg_prompt += "\n\n---\n\n" + "\n\n---\n\n".join(chunk_summaries)
         summary_text = runner.run(agg_prompt)
     else:
         summary_text = runner.run(req.read_text(encoding="utf-8"))
     (Path(episode_dir) / "summary.md").write_text(summary_text, encoding="utf-8")
-    return SummarizeResult(status="succeeded", summary_path=str(...), message="summary done")
+    return SummarizeResult(status="succeeded", summary_path=str(Path(episode_dir)/"summary.md"),
+                          message="summary done")
 ```
 
-**测试**：mock runner，验证单段 -> summary.md；分块 -> map-reduce -> summary.md；interactive-agent 仍 pending。
+`cmd_summarize` 改签名：`summary.summarize(ep_dir, cfg.runner, cfg=cfg)`。
 
-**注意**：`cmd_summarize` 需传 `cfg` 给 `summarize()`（当前没传）。改签名 + 调用点。
+**测试**：mock runner，验证单段 -> summary.md；分块 -> chunk_N.summary.md + summary.md；已有 chunk_N.summary.md 时跳过；interactive-agent pending。
 
 ---
 
 ## 任务 5：10 类模板补全
 
-**文件：**
-- 修改：`src/podtranscribe/templates/_meta.yaml`
-- 创建 8 个模板文件（business-management / philosophy / psychology-growth / history-biography / social-science / science-tech / education-learning / health-lifestyle）
+**文件：** `_meta.yaml`（修改）、8 个新模板文件、`tests/test_summary.py`（追加）
 
-每个模板含：总结结构 + 约束。参考 spec §9c 类别表（侧重 + 字数）。
+`_meta.yaml` 加 8 类（参考 spec §9c 字数）：
+- business-management（700-1000）、philosophy（800-1200）、psychology-growth（700-1000）、history-biography（800-1100）、social-science（600-900）、science-tech（600-900）、education-learning（500-800）、health-lifestyle（500-800）
 
-**测试**：`load_meta()` 返回 11 类（10 + general）；`classify` 各类关键词命中正确；`prepare_summary` 用各类模板生成请求包。
+每个模板含总结结构 + 约束（参考 spec §9c 侧重）。
 
----
-
-## 任务 6：小宇宙 spike + adapter
-
-**文件：**
-- 创建：`src/podtranscribe/sources/xiaoyuzhou.py`
-- 修改：`src/podtranscribe/sources/__init__.py`
-- 测试：`tests/sources/test_xiaoyuzhou.py`
-
-**Spike 步骤**（先做，决定后续）：
-1. 尝试 `https://www.xiaoyuzhou.fm/podcast/<id>` -> 看页面源码是否有 RSS link。
-2. 尝试 `https://feeds.xiaoyuzhou.fm/podcast/<id>` 或类似 RSS 端点。
-3. 若无 RSS：保持现有 graceful unsupported（get_source 的 ValueError），小宇宙 adapter = 空壳（detect True + 明确报错）。
-4. 若有 RSS：`XiaoyuzhouSource(RSSSource)`（类似 AppleSource，解析 RSS URL 后用 RSS 逻辑）。
-
-**adapter 实现**（有 RSS 时）：
-```python
-class XiaoyuzhouSource(RSSSource):
-    platform = "xiaoyuzhou"
-    @classmethod
-    def detect(cls, url): return "xiaoyuzhou.fm" in url
-    def __init__(self, url):
-        # spike 发现的 RSS URL 构造逻辑
-        rss_url = _resolve_xiaoyuzhou_rss(url)
-        super().__init__(rss_url)
-```
-
-注册到 `get_source`（替换现有的 ValueError 检查）。
-
-**若 spike 失败**（无 RSS）：保持 `get_source` 的 ValueError，adapter 文件只放 detect + 明确报错，加文档注释"小宇宙 v1 不支持，需 Plan 5 或手动 RSS"。
-
-**测试**：spike 结果记录；detect 正确；有 RSS 时 list_episodes/download 正常；无 RSS 时 graceful error。
+**测试**：`load_meta()` 返回 11 类；各类 classify 关键词命中；`prepare_summary` 各类模板可用。
 
 ---
 
-## 任务 7：API 转写 backend 真实现
+## 任务 6：小宇宙 spike + 隔离 adapter（点1+2）
 
-**文件：**
-- 修改：`src/podtranscribe/transcribers/openai_api.py`
-- 修改：`src/podtranscribe/transcribers/aliyun_paraformer.py`
-- 修改：`src/podtranscribe/transcribers/__init__.py`（注册回 TRANSCRIBERS）
-- 修改：`pyproject.toml`（[api] extra 加 dashscope）
-- 测试：`tests/transcribers/test_api_stubs.py`（改为真实现测试，mock API）
+**步骤 1：spike**（产出 `docs/superpowers/spikes/xiaoyuzhou-rss-spike.md`）
+- 测试日期、样例链接（如 `https://www.xiaoyuzhou.fm/podcast/xxxxxxxx`）
+- 尝试 `feeds.xiaoyuzhou.fm`、页面源码搜索 RSS link、API 端点
+- 记录：是否需要登录、是否有公开 RSS、最终决策（可用/不可用）
+- 用 `requests.get` 实际请求（可联网 `RUN_INTEGRATION=1`）
 
-**openai_api.py**（OpenAI Audio Transcription API）：
+**步骤 2：隔离 adapter**（无论 spike 成功与否都建 `sources/xiaoyuzhou.py`）
+- **spike 成功（有 RSS）**：`XiaoyuzhouSource(RSSSource)`，detect 小宇宙 URL，__init__ 解析 RSS URL，复用 RSS 逻辑。
+- **spike 失败（无 RSS）**：`XiaoyuzhouSource(SourceAdapter)`，detect=True，__init__/list_episodes 明确抛 `ValueError("小宇宙暂不支持，请用 RSS/Apple；详见 spike 文档")`。
+- `get_source`：移除现有 ValueError 检查，注册 XiaoyuzhouSource 到 SOURCES（在 RSS 之前）。
+
+**测试**：detect 正确；有 RSS 时 list_episodes 正常（mock）；无 RSS 时抛清晰错误。
+
+---
+
+## 任务 7：API 转写 backend 真实现（点7+8）
+
+**文件：** `transcribers/openai_api.py`（修改）、`transcribers/aliyun_paraformer.py`（修改）、`transcribers/__init__.py`（注册回）、`pyproject.toml`（[api] 加 dashscope）
+
+**openai_api.py**（OpenAI Audio Transcription API + 文件大小限制 点8）：
 ```python
 class OpenAITranscriber(Transcriber):
     name = "openai-api"
@@ -259,7 +262,12 @@ class OpenAITranscriber(Transcriber):
         self.cfg = cfg
     def transcribe(self, audio_path):
         key = self.cfg.api_keys.get("openai", "")
-        if not key: raise ValueError("openai-api 需 api_keys.openai")
+        if not key:
+            raise ValueError("openai-api 需 api_keys.openai")
+        # OpenAI Audio API 限制 25MB
+        size = audio_path.stat().st_size
+        if size > 25 * 1024 * 1024:
+            raise ValueError(f"音频 {size/1024/1024:.1f}MB 超过 OpenAI API 25MB 限制，请用本地 backend（faster-whisper / mlx-whisper）")
         from openai import OpenAI
         client = OpenAI(api_key=key)
         with open(audio_path, "rb") as f:
@@ -267,7 +275,7 @@ class OpenAITranscriber(Transcriber):
         return Transcript(text=resp.text, segments=[])
 ```
 
-**aliyun_paraformer.py**（阿里云 Paraformer via dashscope）：
+**aliyun_paraformer.py**（dashscope Transcription API，完整实现 点7）：
 ```python
 class AliyunTranscriber(Transcriber):
     name = "aliyun"
@@ -275,54 +283,94 @@ class AliyunTranscriber(Transcriber):
         self.cfg = cfg
     def transcribe(self, audio_path):
         key = self.cfg.api_keys.get("aliyun", "")
-        if not key: raise ValueError("aliyun 需 api_keys.aliyun")
+        if not key:
+            raise ValueError("aliyun 需 api_keys.aliyun")
         import dashscope
+        from dashscope.audio import asr
         dashscope.api_key = key
-        # 调用 Paraformer 识别
-        ...
-        return Transcript(text=result.text, segments=[])
+        # Transcription API 需要文件 URL（不支持本地路径）
+        # 先上传本地文件
+        file_urls = [str(audio_path.resolve())]
+        # 尝试用 file:// 协议（dashscope 可能不支持），或提示需要 URL
+        # 实际：dashscope Transcription 需要 https URL，本地文件需先上传
+        # 限制：如果音频不可 URL 访问，提示用户
+        resp = asr.Transcription.call(
+            model="paraformer-v2",
+            file_urls=file_urls,
+            # 若 file:// 不支持，抛清晰错误提示
+        )
+        if resp.status_code != 200:
+            raise RuntimeError(f"aliyun transcription failed: {resp.message}")
+        # 解析结果
+        result = resp.output.get("results", [{}])[0]
+        text = result.get("transcription_url", "")  # 可能需要 fetch URL
+        # Transcription 返回的是结果 URL，需要 GET 获取文本
+        import requests
+        text = requests.get(result["transcription_url"]).text
+        return Transcript(text=text, segments=[])
 ```
 
-注册回 `TRANSCRIBERS`（加 `"openai-api"` 和 `"aliyun"`）。
+> **注意**：dashscope `Transcription` API 是异步的（`async_call` + `wait`），但 `call()` 是同步封装（阻塞直到完成）。`file_urls` 需要 HTTPS URL，不支持本地 file:// 路径。本地音频需要先上传（如用 OSS 或其它方式）。Plan 4 先实现基本流程 + 文件大小/URL 限制的明确报错；完整的本地文件上传流程留后续优化。
 
-**测试**：mock OpenAI/dashscope，验证 transcribe 返回 Transcript；无 key 抛 ValueError。
+**注册回 TRANSCRIBERS**（加 `"openai-api": OpenAITranscriber, "aliyun": AliyunTranscriber`）。`pyproject.toml` `[api]` 改为 `["openai>=1.0", "dashscope>=1.10"]`。
+
+**测试**：mock OpenAI client（transcriptions.create）；mock dashscope（Transcription.call）；无 key 抛 ValueError；超 25MB 报错（openai）；本地文件 URL 提示（aliyun）。
 
 ---
 
-## 任务 8：开源包装文件
+## 任务 8：installer 恢复 API 安装（点6）
 
-**文件：**
-- 创建：`LICENSE`（MIT）
-- 创建：`agents/openai.yaml`（Codex/OpenAI 侧 skill 元数据）
-- 创建：`platform/generic-system-prompt.md`（通用入口模板）
-- 修改：`SKILL.md`（补全命令列表 + 状态 Plan 1-4）
-- 修改：`README.md`（补全安装/用法/backend 表/订阅说明）
+**文件：** `installer.py`（修改）、`cli.py`（修改 install 命令）、`tests/test_installer.py`（修改）
 
-**agents/openai.yaml**（按 Codex skill 规范）：
-```yaml
-name: podtranscribe
-description: 播客转写+总结。给 RSS/Apple 链接 -> 下载 -> 转写 -> 总结。
-```
+- 恢复 `install --api` / `--both` / `--local`（默认 interactive prompt）。
+- API：装 `[api]` extra（openai + dashscope），smoke test `import openai` + `import dashscope`。
+- `_SMOKE_MODULES` 加 `"api": ("openai", "dashscope")`。
+- installer 用本地仓库路径（`Path(__file__).resolve().parents[2]`，已在 Plan 3 fix 中改好）。
 
-**platform/generic-system-prompt.md**：通用系统提示模板（给 Coze/Dify/扣子等粘贴改编），含工作流 + 命令 + 安装自检。
-
-**LICENSE**：MIT，作者/年份。
+**测试**：mock pip/subprocess，验证 --api 装了 openai+dashscope；--both 装了 local+api。
 
 ---
 
-## Plan 4 完成 - 检查清单
+## 任务 9：开源包装文件（点3+11）
 
-- [ ] `pytest -v` 全过（含 Plan 1-3 的 130 + Plan 4 新增）
+**文件：** `LICENSE`（MIT）、`agents/openai.yaml`、`platform/generic-system-prompt.md`、`SKILL.md`（更新）、`README.md`（更新）
+
+**agents/openai.yaml**（点3，读 skill-creator 确认格式）：
+- 先读 `/Users/vincent/.claude/skills/skill-creator/references/` 看有无 openai.yaml 规范。
+- 至少包含：`name`、`display_name`、`short_description`、`default_prompt`（与 SKILL.md 一致）。
+
+**SKILL.md**（点11，保持薄）：
+- agent 执行工作流（process -> read summary_request -> write summary.md -> complete-summary）
+- auto-runner vs interactive-agent 分支（配了 runner 时 summarize 自动出 summary.md；没配时 pending）
+- 分块请求处理（summary_request/ 目录 -> 逐块总结后汇总）
+- 订阅行为（check 自动处理新单集；runner 配了自动总结，没配留 pending）
+- **不塞** README 级安装说明（README 面向人类）
+
+**platform/generic-system-prompt.md**：通用系统提示模板（给 Coze/Dify/扣子粘贴改编），含工作流 + 命令 + 安装自检。
+
+**LICENSE**：MIT，`Copyright (c) 2026 PodTranscribe contributors`。
+
+---
+
+## Plan 4 完成 - 检查清单（含 CLI smoke test 点12）
+
+- [ ] `pytest -v` 全过（基线 130 + Plan 4 新增）
+- [ ] `podtranscribe --help` 显示 process/download/transcribe/prepare-summary/summarize/complete-summary/subscribe/check/install/install-scheduler/uninstall-scheduler
 - [ ] runner 注册表 4 个（interactive-agent / openai-api / custom-command / claude-cli）
-- [ ] `summarize` 用 openai-api runner -> 产出 summary.md（单段 + 分块 map-reduce）
-- [ ] `summarize` 用 custom-command runner -> 产出 summary.md
-- [ ] `summarize` 用 claude-cli runner -> 产出 summary.md
+- [ ] `runner=custom-command` 端到端：`summarize` 生成 summary.md（mock subprocess）
+- [ ] `summarize` 用 openai-api runner -> summary.md（mock OpenAI）
+- [ ] `summarize` 分块 -> chunk_N.summary.md 中间文件 + summary.md（mock runner）
+- [ ] 已有 chunk_N.summary.md 时跳过（可恢复）
 - [ ] interactive-agent 仍 pending
 - [ ] 10 类模板 + general = 11 类
-- [ ] 小宇宙 spike 结果记录；有 RSS 则 adapter 可用，无则 graceful unsupported
+- [ ] 小宇宙 spike 文档 `docs/superpowers/spikes/xiaoyuzhou-rss-spike.md` 存在，含日期/链接/结果/决策
+- [ ] 小宇宙 URL 返回明确 unsupported 或 RSS adapter 可解析
 - [ ] API 转写 backend（openai-api / aliyun）真实现 + 注册回 TRANSCRIBERS
+- [ ] `default_backend=openai-api` mock API 走 `transcribe` CLI
+- [ ] OpenAI Audio 超 25MB 明确报错
 - [ ] pyproject `[api]` extra 含 openai + dashscope
-- [ ] LICENSE / agents/openai.yaml / platform/generic-system-prompt.md 存在
-- [ ] SKILL.md / README.md 含完整命令列表 + 状态
+- [ ] `install --api` 装 openai+dashscope，smoke test 两个包
+- [ ] LICENSE / agents/openai.yaml（skill-creator 格式）/ platform/generic-system-prompt.md 存在
+- [ ] SKILL.md 薄但含 auto-runner 分支 + 分块处理 + 订阅行为
 
-**Plan 4 不包含（推迟/不做）：** codex-cli runner（待确认）、whisperx backend（需 pyannote HF token，重）、Windows 支持、Web UI。
+**不做：** codex-cli runner（待确认）、whisperx backend（需 pyannote HF token）、Windows、Web UI、阿里云本地文件上传流程（留后续）。
