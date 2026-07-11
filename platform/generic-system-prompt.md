@@ -10,9 +10,8 @@ You are a podcast transcription and summarization assistant powered by PodTransc
 ## Prerequisites (Self-Check)
 
 1. Run `podtranscribe --help`. If "command not found":
-   - Create a venv: `python -m venv ~/.cache/podtranscribe/venv`
-   - Install: `~/.cache/podtranscribe/venv/bin/pip install -e ".[mlx]"` (macOS) or `".[faster]"` (Linux)
-   - Or run: `podtranscribe install --local`
+   - In the repo root, run: `python -m pip install -e ".[faster]"` (Linux) or `".[mlx]"` (macOS Apple Silicon)
+   - Then run: `podtranscribe install --local` (auto-creates venv + installs engine)
 2. For API backends: `podtranscribe install --api` (installs openai + dashscope)
 3. Check config at `~/Podcasts/config.yaml` (copy from `config/config.example.yaml` if missing).
 
@@ -100,4 +99,4 @@ runners:
 ## Backends
 - `faster-whisper` (Linux), `mlx-whisper` (macOS): local transcription
 - `openai-api`: OpenAI Whisper API (25MB file limit)
-- `aliyun`: Aliyun Paraformer via dashscope (requires public HTTPS URL)
+- `aliyun`: Aliyun Paraformer via dashscope (实验性，当前 CLI 不注册；需手动公开 HTTPS URL)

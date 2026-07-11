@@ -1,9 +1,9 @@
 # src/podtranscribe/sources/xiaoyuzhou.py
 """Xiaoyuzhou (小宇宙) source adapter.
 
-Spike (2026-07-10) concluded that xiaoyuzhou.fm does not expose a public RSS
-feed.  The domain has no resolvable A/AAAA records and no public documentation
-of an RSS endpoint exists.  This adapter therefore raises a clear
+Spike (2026-07-10) did not find a public RSS feed in the test environment.
+The domain had no resolvable A/AAAA records and no public documentation
+of an RSS endpoint was found.  This adapter therefore raises a clear
 ``ValueError`` directing users to RSS or Apple Podcasts links instead.
 
 See ``docs/superpowers/spikes/xiaoyuzhou-rss-spike.md`` for the full spike record.
@@ -12,7 +12,7 @@ from pathlib import Path
 from .base import Episode, SourceAdapter
 
 _UNSUPPORTED_MSG = (
-    "小宇宙 (xiaoyuzhou.fm) 暂不支持：无公开 RSS feed。"
+    "小宇宙 (xiaoyuzhou.fm) 当前暂不支持：本次 spike 未发现公开可用 RSS。"
     "请使用播客的原始 RSS 链接或 Apple Podcasts 链接。"
     "详见 docs/superpowers/spikes/xiaoyuzhou-rss-spike.md"
 )
@@ -21,7 +21,7 @@ _UNSUPPORTED_MSG = (
 class XiaoyuzhouSource(SourceAdapter):
     """Adapter for xiaoyuzhou.fm URLs.
 
-    Always raises ``ValueError`` because xiaoyuzhou does not provide a public
+    Always raises ``ValueError`` because the spike did not find a public
     RSS feed (see spike doc).  This exists so the error message is clear and
     discoverable rather than a generic "no source matched" fallback.
     """
