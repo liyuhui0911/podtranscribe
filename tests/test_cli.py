@@ -270,6 +270,30 @@ def test_transcribe_mlx_backend_via_registry(tmp_path, monkeypatch):
     assert (ep_dir / "transcript.md").read_text(encoding="utf-8") == "mlx result"
 
 
+def test_transcribe_openai_api_backend_via_cli(tmp_path, monkeypatch):
+    """CLI transcribe with default_backend=openai-api should use OpenAITranscriber (mocked)."""
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(
+        f"data_dir: {tmp_path / 'data'}\ndefault_backend: openai-api\n"
+        f"whisper_model_size: small\nrunner: interactive-agent\n"
+        f"api_keys:\n  openai: sk-test\n",
+        encoding="utf-8",
+    )
+    ep_dir = tmp_path / "data" / "p" / "e"
+    ep_dir.mkdir(parents=True)
+    (ep_dir / "audio.mp3").write_bytes(b"\x00" * 1024)
+    (ep_dir / "episode.json").write_text(json.dumps({"manifest_key": "rss:p:e"}), encoding="utf-8")
+    manifest.upsert_episode(tmp_path / "data" / "manifest.json", "rss:p:e", {"title": "EP"})
+
+    fake_transcript = MagicMock()
+    fake_transcript.text = "openai api transcript"
+    fake_transcript.segments = []
+    with patch("podtranscribe.transcribers.openai_api.OpenAITranscriber.transcribe", return_value=fake_transcript):
+        rc = cli.run(["transcribe", str(ep_dir), "--config", str(cfg)])
+    assert rc == 0
+    assert (ep_dir / "transcript.md").read_text(encoding="utf-8") == "openai api transcript"
+
+
 def test_xiaoyuzhou_unsupported(tmp_path):
     cfg = _config_file(tmp_path)
     rc = cli.run(["download", "https://www.xiaoyuzhou.fm/podcast/abc", "--config", str(cfg)])
