@@ -50,6 +50,36 @@ def _add_selection_flags(sub):
     grp.add_argument("--all", action="store_true", help="处理全部单集")
 
 
+def _download_one(args, cfg: Config, src, meta, ep):
+    """下载一个单集，写 manifest + episode.json。返回 (rc, episode_dir, key)。"""
+    mp = _manifest_path(cfg)
+    d = _episode_dir_for(cfg, ep)
+    d.mkdir(parents=True, exist_ok=True)
+    audio = d / ("audio" + _audio_ext(ep.enclosure_url))
+    key = manifest.episode_key(src.platform, meta.get("feed_url", ep.podcast_id), ep.guid)
+    manifest.upsert_episode(mp, key, {
+        "podcast": {"platform": src.platform, "title": ep.podcast_title},
+        "episode": {"guid": ep.guid, "title": ep.title, "enclosure_url": ep.enclosure_url,
+                    "published_at": ep.published_at},
+    })
+    if not audio.exists():
+        try:
+            src.download_episode(ep, audio)
+        except Exception as e:
+            manifest.set_stage(mp, key, "download", "failed", error=str(e))
+            print(f"download failed for {ep.title}: {e}")
+            return 1, d, key
+    manifest.set_stage(mp, key, "download", "succeeded")
+    utils.write_episode_meta(d, {
+        "manifest_key": key,
+        "podcast": {"platform": src.platform, "title": ep.podcast_title},
+        "episode": {"guid": ep.guid, "title": ep.title, "enclosure_url": ep.enclosure_url},
+        "audio": audio.name,
+    })
+    print(f"downloaded: {audio}")
+    return 0, d, key
+
+
 def _do_download(args, cfg: Config):
     """下载选中的单集，写 manifest + episode.json。
     返回 (rc, processed)，processed 是本次实际处理的 (episode, episode_dir, key) 列表。"""
@@ -58,33 +88,11 @@ def _do_download(args, cfg: Config):
     episodes = _select_episodes(src.list_episodes(), args)
     if not episodes:
         print("No episodes found."); return 1, []
-    mp = _manifest_path(cfg)
     processed = []
     for ep in episodes:
-        d = _episode_dir_for(cfg, ep)
-        d.mkdir(parents=True, exist_ok=True)
-        audio = d / ("audio" + _audio_ext(ep.enclosure_url))
-        key = manifest.episode_key(src.platform, meta.get("feed_url", ep.podcast_id), ep.guid)
-        manifest.upsert_episode(mp, key, {
-            "podcast": {"platform": src.platform, "title": ep.podcast_title},
-            "episode": {"guid": ep.guid, "title": ep.title, "enclosure_url": ep.enclosure_url,
-                        "published_at": ep.published_at},
-        })
-        if not audio.exists():
-            try:
-                src.download_episode(ep, audio)
-            except Exception as e:
-                manifest.set_stage(mp, key, "download", "failed", error=str(e))
-                print(f"download failed for {ep.title}: {e}")
-                return 1, processed
-        manifest.set_stage(mp, key, "download", "succeeded")
-        utils.write_episode_meta(d, {
-            "manifest_key": key,
-            "podcast": {"platform": src.platform, "title": ep.podcast_title},
-            "episode": {"guid": ep.guid, "title": ep.title, "enclosure_url": ep.enclosure_url},
-            "audio": audio.name,
-        })
-        print(f"downloaded: {audio}")
+        rc, d, key = _download_one(args, cfg, src, meta, ep)
+        if rc != 0:
+            return rc, processed
         processed.append((ep, d, key))
     return 0, processed
 
@@ -160,6 +168,18 @@ def cmd_complete_summary(args, cfg: Config) -> int:
     return 0
 
 
+def _process_one(args, cfg: Config) -> int:
+    """对一个 episode_dir 跑 transcribe + prepare-summary + summarize。"""
+    rc = cmd_transcribe(args, cfg)
+    if rc != 0:
+        return rc
+    rc = cmd_prepare_summary(args, cfg)
+    if rc != 0:
+        return rc
+    rc = cmd_summarize(args, cfg)
+    return rc
+
+
 def cmd_process(args, cfg: Config) -> int:
     rc, processed = _do_download(args, cfg)
     if rc != 0:
@@ -169,14 +189,7 @@ def cmd_process(args, cfg: Config) -> int:
         if (d / "summary.md").exists():
             print(f"skip (already summarized): {d}")
             continue
-        if not (d / "transcript.md").exists():
-            rc = cmd_transcribe(args, cfg)
-            if rc != 0:
-                return rc
-        rc = cmd_prepare_summary(args, cfg)
-        if rc != 0:
-            return rc
-        rc = cmd_summarize(args, cfg)
+        rc = _process_one(args, cfg)
         if rc != 0:
             return rc
     return 0
