@@ -11,6 +11,20 @@ def test_load_meta_has_three_categories():
     assert "novel" in slugs
     assert "general" in slugs
 
+
+def test_load_meta_has_eleven_categories():
+    """Plan 4: 10 categories + general = 11 total."""
+    meta = load_meta()
+    slugs = [c["slug"] for c in meta["categories"]]
+    assert len(slugs) == 11
+    expected = {
+        "investment-finance", "novel", "general",
+        "business-management", "philosophy", "psychology-growth",
+        "history-biography", "social-science", "science-tech",
+        "education-learning", "health-lifestyle",
+    }
+    assert set(slugs) == expected
+
 def test_classify_by_keyword():
     meta = load_meta()
     assert classify("今天聊聊投资基金和复利收益", meta) == "investment-finance"
@@ -301,3 +315,35 @@ def test_prepare_summary_cleans_old_directory_when_writing_md(tmp_path):
     # old directory gone, new .md exists
     assert not (tmp_path / "summary_request").is_dir()
     assert (tmp_path / "summary_request.md").is_file()
+
+
+# ---- Task 5: 10-category template coverage ----
+
+def test_classify_new_categories():
+    meta = load_meta()
+    assert classify("聊企业管理团队战略和组织变革", meta) == "business-management"
+    assert classify("哲学思想存在意义伦理道德", meta) == "philosophy"
+    assert classify("心理成长情绪焦虑自我认知", meta) == "psychology-growth"
+    assert classify("历史传记人物时代战争", meta) == "history-biography"
+    assert classify("社会文化政治经济制度", meta) == "social-science"
+    assert classify("科技技术科学人工智能算法", meta) == "science-tech"
+    assert classify("教育学习知识课程教学", meta) == "education-learning"
+    assert classify("健康运动饮食生活方式睡眠", meta) == "health-lifestyle"
+
+
+def test_prepare_summary_all_categories_have_templates(tmp_path):
+    """Every category in _meta.yaml must have a loadable template file."""
+    meta = load_meta()
+    for cat in meta["categories"]:
+        t = Transcript(text="占位内容", segments=[])
+        out, slug = prepare_summary(tmp_path, t, category=cat["slug"])
+        assert out.exists(), f"template for {cat['slug']} not written"
+        # clean up for next iteration
+        if out.is_dir():
+            import shutil
+            shutil.rmtree(out)
+        else:
+            out.unlink()
+        if (tmp_path / "summary_request").is_dir():
+            import shutil
+            shutil.rmtree(tmp_path / "summary_request")

@@ -10,6 +10,46 @@ categories:
     word_range: 500-800
     template_file: novel.md
     classifier_hint: [小说, 主角, 章节, 故事, 叙述, 人物]
+  - slug: business-management
+    display_name: 商业/管理
+    word_range: 700-1000
+    template_file: business-management.md
+    classifier_hint: [管理, 创业, 团队, 战略, 组织, 领导, 企业, 商业]
+  - slug: philosophy
+    display_name: 哲学/思想
+    word_range: 800-1200
+    template_file: philosophy.md
+    classifier_hint: [哲学, 思想, 存在, 意义, 伦理, 道德, 理性, 自由]
+  - slug: psychology-growth
+    display_name: 心理/成长
+    word_range: 700-1000
+    template_file: psychology-growth.md
+    classifier_hint: [心理, 成长, 情绪, 自我, 疗愈, 焦虑, 认知, 关系]
+  - slug: history-biography
+    display_name: 历史/传记
+    word_range: 800-1100
+    template_file: history-biography.md
+    classifier_hint: [历史, 传记, 人物, 时代, 战争, 革命, 古代, 近代]
+  - slug: social-science
+    display_name: 社科/人文
+    word_range: 600-900
+    template_file: social-science.md
+    classifier_hint: [社会, 文化, 政治, 经济, 人类学, 制度, 公共, 社区]
+  - slug: science-tech
+    display_name: 科技/科学
+    word_range: 600-900
+    template_file: science-tech.md
+    classifier_hint: [科技, 技术, 科学, AI, 人工智能, 编程, 算法, 数据]
+  - slug: education-learning
+    display_name: 教育/学习
+    word_range: 500-800
+    template_file: education-learning.md
+    classifier_hint: [教育, 学习, 知识, 课程, 教学, 方法, 技能, 阅读]
+  - slug: health-lifestyle
+    display_name: 健康/生活
+    word_range: 500-800
+    template_file: health-lifestyle.md
+    classifier_hint: [健康, 运动, 饮食, 生活方式, 睡眠, 减脂, 养生, 健身]
   - slug: general
     display_name: 通用
     word_range: 400-600
