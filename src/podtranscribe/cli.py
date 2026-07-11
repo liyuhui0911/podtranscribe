@@ -302,6 +302,18 @@ def cmd_uninstall_scheduler(args, cfg: Config) -> int:
     return scheduler.uninstall()
 
 
+def cmd_install(args, cfg: Config) -> int:
+    from . import installer
+    choice = "interactive"
+    if getattr(args, "api", False):
+        choice = "api"
+    elif getattr(args, "local", False):
+        choice = "local"
+    elif getattr(args, "both", False):
+        choice = "both"
+    return installer.install(cfg, choice=choice)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="podtranscribe")
     sub = p.add_subparsers(dest="command", required=True)
@@ -324,6 +336,12 @@ def build_parser() -> argparse.ArgumentParser:
     ck = sub.add_parser("check", parents=[parent]); ck.set_defaults(func=cmd_check)
     isch = sub.add_parser("install-scheduler", parents=[parent]); isch.add_argument("--interval-hours", type=_positive_int, default=1); isch.set_defaults(func=cmd_install_scheduler)
     uisch = sub.add_parser("uninstall-scheduler", parents=[parent]); uisch.set_defaults(func=cmd_uninstall_scheduler)
+    inst = sub.add_parser("install", parents=[parent])
+    inst_grp = inst.add_mutually_exclusive_group()
+    inst_grp.add_argument("--api", action="store_true", help="安装 API 方案（OpenAI/阿里云）")
+    inst_grp.add_argument("--local", action="store_true", help="安装本地方案（按平台推荐）")
+    inst_grp.add_argument("--both", action="store_true", help="API + 本地都装")
+    inst.set_defaults(func=cmd_install)
     return p
 
 
