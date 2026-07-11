@@ -294,6 +294,16 @@ def cmd_check(args, cfg: Config) -> int:
     return 1 if had_error else 0
 
 
+def cmd_install_scheduler(args, cfg: Config) -> int:
+    from . import scheduler
+    cfg_path = args.config if args.config else str(Path("~/Podcasts/config.yaml").expanduser())
+    return scheduler.install(sys.executable, cfg_path, args.interval_hours)
+
+def cmd_uninstall_scheduler(args, cfg: Config) -> int:
+    from . import scheduler
+    return scheduler.uninstall()
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="podtranscribe")
     sub = p.add_subparsers(dest="command", required=True)
@@ -314,6 +324,8 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub_sub.add_parser("remove", parents=[parent]); r.add_argument("url")
     sub_cmd.set_defaults(func=cmd_subscribe)
     ck = sub.add_parser("check", parents=[parent]); ck.set_defaults(func=cmd_check)
+    isch = sub.add_parser("install-scheduler", parents=[parent]); isch.add_argument("--interval-hours", type=_positive_int, default=1); isch.set_defaults(func=cmd_install_scheduler)
+    uisch = sub.add_parser("uninstall-scheduler", parents=[parent]); uisch.set_defaults(func=cmd_uninstall_scheduler)
     return p
 
 
