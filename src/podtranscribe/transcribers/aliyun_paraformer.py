@@ -18,29 +18,51 @@ class AliyunTranscriber(Transcriber):
         self.cfg = cfg
         self.model = model_size
 
-    def transcribe(self, audio_path: Path) -> Transcript:
+    def transcribe(self, audio_path: Path, url: str = "") -> Transcript:
         key = self.cfg.api_keys.get("aliyun", "") if self.cfg else ""
         if not key:
             raise ValueError("aliyun 需 api_keys.aliyun（DashScope API key）")
         import dashscope
         from dashscope.audio.asr import Transcription
         dashscope.api_key = key
+        if url and (url.startswith("http://") or url.startswith("https://")):
+            file_urls = [url]
+        else:
+            file_urls = [str(audio_path)]
         resp = Transcription.call(
             model=self.model,
-            file_urls=[str(audio_path)],
+            file_urls=file_urls,
         )
         if resp.status_code != 200:
             raise RuntimeError(
                 f"aliyun transcription failed: {resp.message} (code={resp.status_code})"
             )
         text = ""
+        segments = []
         results = resp.output.get("results", []) if resp.output else []
         if results:
-            # 取 transcription_url 获取完整文本
-            url = results[0].get("transcription_url", "")
-            if url:
+            transcription_url = results[0].get("transcription_url", "")
+            if transcription_url:
                 import requests
-                text = requests.get(url, timeout=30).text
+                import json
+                content = requests.get(transcription_url, timeout=30).text
+                try:
+                    data = json.loads(content)
+                    sentences = data.get("transcripts", [{}])[0].get("sentences", [])
+                    if sentences:
+                        text = "".join(s.get("text", "") for s in sentences)
+                        segments = [
+                            {
+                                "start": s.get("begin_time", 0) / 1000,
+                                "end": s.get("end_time", 0) / 1000,
+                                "text": s.get("text", ""),
+                            }
+                            for s in sentences
+                        ]
+                    else:
+                        text = data.get("transcripts", [{}])[0].get("text", content)
+                except (json.JSONDecodeError, KeyError, IndexError):
+                    text = content
             else:
                 text = results[0].get("text", "")
-        return Transcript(text=text, segments=[])
+        return Transcript(text=text, segments=segments)

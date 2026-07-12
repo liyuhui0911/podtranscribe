@@ -2,8 +2,9 @@
 data_dir: ~/Podcasts
 cache_dir: ~/.cache/podtranscribe
 model_cache_dir: ~/.cache/podtranscribe/models
-default_backend: faster-whisper
+default_backend: faster-whisper  # faster-whisper / mlx-whisper / openai-api / aliyun
 whisper_model_size: small        # small/base/medium/large-v3；真实高质量用 large-v3
+transcriber_model: ""            # 空=用 backend 默认（如 paraformer-v2）；非空时覆盖 whisper_model_size
 runner: interactive-agent        # interactive-agent / openai-api / custom-command / claude-cli
 delete_audio_after: false
 notify: true

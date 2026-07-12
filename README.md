@@ -192,7 +192,7 @@ podtranscribe uninstall-scheduler
 | faster-whisper | Linux/通用 | `.[faster]` | - |
 | mlx-whisper | macOS (Apple Silicon) | `.[mlx]` | - |
 | openai-api | OpenAI Whisper API | `.[api]` | 25MB 文件限制 |
-| aliyun | 阿里云 Paraformer（DashScope API，中文最佳） | `.[api]` | - |
+| aliyun | 阿里云 Paraformer（DashScope API，中文最佳） | `.[api]` | 公网 URL 或 enclosure URL |
 
 ## 总结 Runner
 

@@ -99,4 +99,4 @@ runners:
 ## Backends
 - `faster-whisper` (Linux), `mlx-whisper` (macOS): local transcription
 - `openai-api`: OpenAI Whisper API (25MB file limit)
-- `aliyun`: Aliyun Paraformer via dashscope (实验性，当前 CLI 不注册；需手动公开 HTTPS URL)
+- `aliyun`: 阿里云 Paraformer（需 enclosure URL）

@@ -8,7 +8,7 @@ description: 当用户给一个播客链接（RSS / Apple Podcasts / 小宇宙 x
 ## 自检（首次使用）
 1. 跑 `podtranscribe --help`。若报 "command not found"：先在仓库根目录跑 `python -m pip install -e ".[faster]"`（macOS Apple Silicon 用 `.[mlx]`），装好 CLI 后再跑 `podtranscribe install --local`（自动建 venv + 装引擎）。
 2. 选引擎：`podtranscribe install --local`（本地，免费，macOS=mlx-whisper / Linux=faster-whisper）或 `--api`（云端付费，OpenAI + 阿里云 DashScope，需 API key）或 `--both`（全部）。
-3. 如果用 API 转写（openai-api / aliyun），在 config 的 `api_keys` 里填对应的 key；如果用 API 总结 runner（openai-api），同样填 `api_keys.openai`。
+3. 如果用 API 转写（openai-api / aliyun），在 config 的 `api_keys` 里填对应的 key；如果用 API 总结 runner（openai-api），同样填 `api_keys.openai`。阿里云 aliyun backend 需要音频的原始公网 URL（从 RSS/小宇宙下载时自动获取 enclosure URL），无需额外配置 OSS。
 4. 检查 config（默认 `~/Podcasts/config.yaml`）。不存在则从 `config/config.example.yaml` 复制一份再改。
 
 ## 工作流

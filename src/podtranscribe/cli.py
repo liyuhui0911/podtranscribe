@@ -112,8 +112,13 @@ def cmd_transcribe(args, cfg: Config) -> int:
     if not audio:
         print("No audio file in episode dir."); return 1
     try:
-        transcriber = TranscriberCls(model_size=cfg.whisper_model_size, cfg=cfg)
-        t = transcriber.transcribe(audio)
+        model_size = cfg.transcriber_model or cfg.whisper_model_size
+        transcriber = TranscriberCls(model_size=model_size, cfg=cfg)
+        if cfg.default_backend == "aliyun":
+            url = emeta.get("episode", {}).get("enclosure_url", "")
+            t = transcriber.transcribe(audio, url=url)
+        else:
+            t = transcriber.transcribe(audio)
     except Exception as e:
         manifest.set_stage(_manifest_path(cfg), emeta["manifest_key"], "transcribe", "failed", error=str(e))
         print(f"transcribe failed: {e}")

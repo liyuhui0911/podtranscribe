@@ -11,6 +11,7 @@ class Config:
     model_cache_dir: Path = Path("~/.cache/podtranscribe/models").expanduser()
     default_backend: str = "faster-whisper"
     whisper_model_size: str = "small"
+    transcriber_model: str = ""  # 空=用 backend 默认，如 paraformer-v2；非空覆盖 whisper_model_size
     runner: str = "interactive-agent"
     delete_audio_after: bool = False
     notify: bool = True
@@ -32,6 +33,7 @@ def load_config(path) -> Config:
         cfg.model_cache_dir = Path(raw["model_cache_dir"]).expanduser()
     cfg.default_backend = raw.get("default_backend", cfg.default_backend)
     cfg.whisper_model_size = raw.get("whisper_model_size", cfg.whisper_model_size)
+    cfg.transcriber_model = raw.get("transcriber_model", cfg.transcriber_model)
     cfg.runner = raw.get("runner", cfg.runner)
     cfg.delete_audio_after = bool(raw.get("delete_audio_after", False))
     cfg.notify = bool(raw.get("notify", True))
