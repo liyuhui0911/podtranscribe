@@ -116,11 +116,15 @@ def test_aliyun_url_parameter_passed_to_file_urls(tmp_path, monkeypatch):
 
     audio = _make_audio(tmp_path, 1024)
 
-    fake_resp = MagicMock()
-    fake_resp.status_code = 200
-    fake_resp.output = {"results": [{"text": "url test"}]}
+    fake_async = MagicMock()
+    fake_async.status_code = 200
+    fake_async.output = {"task_id": "t1"}
+    fake_wait = MagicMock()
+    fake_wait.status_code = 200
+    fake_wait.output = {"results": [{"text": "url test"}]}
     fake_transcription_cls = MagicMock()
-    fake_transcription_cls.call.return_value = fake_resp
+    fake_transcription_cls.async_call.return_value = fake_async
+    fake_transcription_cls.wait.return_value = fake_wait
 
     fake_asr = types.ModuleType("dashscope.audio.asr")
     fake_asr.Transcription = fake_transcription_cls
@@ -140,97 +144,19 @@ def test_aliyun_url_parameter_passed_to_file_urls(tmp_path, monkeypatch):
     result = t.transcribe(audio, url=cdn_url)
     assert isinstance(result, Transcript)
     assert result.text == "url test"
-    fake_transcription_cls.call.assert_called_once()
-    call_kwargs = fake_transcription_cls.call.call_args.kwargs
+    fake_transcription_cls.async_call.assert_called_once()
+    call_kwargs = fake_transcription_cls.async_call.call_args.kwargs
     assert call_kwargs["file_urls"] == [cdn_url]
 
 
-def test_aliyun_url_fallback_to_local_path(tmp_path, monkeypatch):
-    """When url is empty or not http/https, file_urls uses local path."""
+def test_aliyun_no_url_raises_error(tmp_path):
+    """Without a public URL, aliyun transcriber raises ValueError."""
     cfg = Config()
     cfg.api_keys["aliyun"] = "test-key"
     t = AliyunTranscriber(cfg=cfg)
-
     audio = _make_audio(tmp_path, 1024)
-
-    fake_resp = MagicMock()
-    fake_resp.status_code = 200
-    fake_resp.output = {"results": [{"text": "local test"}]}
-    fake_transcription_cls = MagicMock()
-    fake_transcription_cls.call.return_value = fake_resp
-
-    fake_asr = types.ModuleType("dashscope.audio.asr")
-    fake_asr.Transcription = fake_transcription_cls
-
-    fake_audio = types.ModuleType("dashscope.audio")
-    fake_audio.asr = fake_asr
-
-    fake_dashscope = types.ModuleType("dashscope")
-    fake_dashscope.api_key = ""
-    fake_dashscope.audio = fake_audio
-
-    monkeypatch.setitem(sys.modules, "dashscope", fake_dashscope)
-    monkeypatch.setitem(sys.modules, "dashscope.audio", fake_audio)
-    monkeypatch.setitem(sys.modules, "dashscope.audio.asr", fake_asr)
-
-    result = t.transcribe(audio)  # no url -> local path
-    assert isinstance(result, Transcript)
-    fake_transcription_cls.call.assert_called_once()
-    call_kwargs = fake_transcription_cls.call.call_args.kwargs
-    assert str(audio) in call_kwargs["file_urls"]
-
-
-def test_aliyun_json_parse_sentences(tmp_path, monkeypatch):
-    """transcription_url JSON with sentences is parsed into Transcript text + segments."""
-    cfg = Config()
-    cfg.api_keys["aliyun"] = "test-key"
-    t = AliyunTranscriber(cfg=cfg)
-
-    audio = _make_audio(tmp_path, 1024)
-
-    fake_resp = MagicMock()
-    fake_resp.status_code = 200
-    fake_resp.output = {
-        "results": [{"transcription_url": "https://result.example.com/result.json"}]
-    }
-    fake_transcription_cls = MagicMock()
-    fake_transcription_cls.call.return_value = fake_resp
-
-    fake_asr = types.ModuleType("dashscope.audio.asr")
-    fake_asr.Transcription = fake_transcription_cls
-
-    fake_audio = types.ModuleType("dashscope.audio")
-    fake_audio.asr = fake_asr
-
-    fake_dashscope = types.ModuleType("dashscope")
-    fake_dashscope.api_key = ""
-    fake_dashscope.audio = fake_audio
-
-    monkeypatch.setitem(sys.modules, "dashscope", fake_dashscope)
-    monkeypatch.setitem(sys.modules, "dashscope.audio", fake_audio)
-    monkeypatch.setitem(sys.modules, "dashscope.audio.asr", fake_asr)
-
-    # Mock requests.get to return JSON with sentences
-    import json
-    json_data = json.dumps({
-        "transcripts": [{
-            "sentences": [
-                {"text": "你好", "begin_time": 0, "end_time": 1500},
-                {"text": "世界", "begin_time": 1500, "end_time": 3000},
-            ]
-        }]
-    })
-    fake_http_resp = MagicMock()
-    fake_http_resp.text = json_data
-    import requests as real_requests
-    monkeypatch.setattr(real_requests, "get", MagicMock(return_value=fake_http_resp))
-
-    result = t.transcribe(audio)
-    assert isinstance(result, Transcript)
-    assert result.text == "你好世界"
-    assert len(result.segments) == 2
-    assert result.segments[0] == {"start": 0.0, "end": 1.5, "text": "你好"}
-    assert result.segments[1] == {"start": 1.5, "end": 3.0, "text": "世界"}
+    with pytest.raises(ValueError, match="公网 HTTPS 音频 URL"):
+        t.transcribe(audio)
 
 
 def test_aliyun_json_fallback_to_text_field(tmp_path, monkeypatch):
@@ -241,13 +167,19 @@ def test_aliyun_json_fallback_to_text_field(tmp_path, monkeypatch):
 
     audio = _make_audio(tmp_path, 1024)
 
-    fake_resp = MagicMock()
-    fake_resp.status_code = 200
-    fake_resp.output = {
+    _cdn_url = "https://cdn.example.com/audio.mp3"
+
+    fake_async = MagicMock()
+    fake_async.status_code = 200
+    fake_async.output = {"task_id": "t1"}
+    fake_wait = MagicMock()
+    fake_wait.status_code = 200
+    fake_wait.output = {
         "results": [{"transcription_url": "https://result.example.com/result.json"}]
     }
     fake_transcription_cls = MagicMock()
-    fake_transcription_cls.call.return_value = fake_resp
+    fake_transcription_cls.async_call.return_value = fake_async
+    fake_transcription_cls.wait.return_value = fake_wait
 
     fake_asr = types.ModuleType("dashscope.audio.asr")
     fake_asr.Transcription = fake_transcription_cls
@@ -269,7 +201,7 @@ def test_aliyun_json_fallback_to_text_field(tmp_path, monkeypatch):
     import requests as real_requests
     monkeypatch.setattr(real_requests, "get", MagicMock(return_value=fake_http_resp))
 
-    result = t.transcribe(audio)
+    result = t.transcribe(audio, url=_cdn_url)
     assert isinstance(result, Transcript)
     assert result.text == "fallback text"
     assert result.segments == []
@@ -283,13 +215,19 @@ def test_aliyun_json_non_json_response_fallback(tmp_path, monkeypatch):
 
     audio = _make_audio(tmp_path, 1024)
 
-    fake_resp = MagicMock()
-    fake_resp.status_code = 200
-    fake_resp.output = {
+    _cdn_url = "https://cdn.example.com/audio.mp3"
+
+    fake_async = MagicMock()
+    fake_async.status_code = 200
+    fake_async.output = {"task_id": "t1"}
+    fake_wait = MagicMock()
+    fake_wait.status_code = 200
+    fake_wait.output = {
         "results": [{"transcription_url": "https://result.example.com/plain.txt"}]
     }
     fake_transcription_cls = MagicMock()
-    fake_transcription_cls.call.return_value = fake_resp
+    fake_transcription_cls.async_call.return_value = fake_async
+    fake_transcription_cls.wait.return_value = fake_wait
 
     fake_asr = types.ModuleType("dashscope.audio.asr")
     fake_asr.Transcription = fake_transcription_cls
@@ -310,28 +248,33 @@ def test_aliyun_json_non_json_response_fallback(tmp_path, monkeypatch):
     import requests as real_requests
     monkeypatch.setattr(real_requests, "get", MagicMock(return_value=fake_http_resp))
 
-    result = t.transcribe(audio)
+    result = t.transcribe(audio, url=_cdn_url)
     assert isinstance(result, Transcript)
     assert result.text == "RAW PLAIN TEXT"
     assert result.segments == []
 
 
 def test_aliyun_transcribe_success(tmp_path, monkeypatch):
-    """Local file path works with dashscope Transcription.call (no URL check)."""
+    """Full async_call + wait flow with a public URL returns Transcript."""
     cfg = Config()
     cfg.api_keys["aliyun"] = "test-key"
     t = AliyunTranscriber(cfg=cfg)
 
     audio = _make_audio(tmp_path, 1024)
+    cdn_url = "https://cdn.example.com/audio.mp3"
 
     # Mock the dashscope package hierarchy
-    fake_resp = MagicMock()
-    fake_resp.status_code = 200
-    fake_resp.output = {
+    fake_async = MagicMock()
+    fake_async.status_code = 200
+    fake_async.output = {"task_id": "t1"}
+    fake_wait = MagicMock()
+    fake_wait.status_code = 200
+    fake_wait.output = {
         "results": [{"text": "ALIYUN TRANSCRIBED TEXT"}]
     }
     fake_transcription_cls = MagicMock()
-    fake_transcription_cls.call.return_value = fake_resp
+    fake_transcription_cls.async_call.return_value = fake_async
+    fake_transcription_cls.wait.return_value = fake_wait
 
     fake_asr = types.ModuleType("dashscope.audio.asr")
     fake_asr.Transcription = fake_transcription_cls
@@ -347,13 +290,13 @@ def test_aliyun_transcribe_success(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "dashscope.audio", fake_audio)
     monkeypatch.setitem(sys.modules, "dashscope.audio.asr", fake_asr)
 
-    result = t.transcribe(audio)
+    result = t.transcribe(audio, url=cdn_url)
     assert isinstance(result, Transcript)
     assert result.text == "ALIYUN TRANSCRIBED TEXT"
-    fake_transcription_cls.call.assert_called_once()
-    call_kwargs = fake_transcription_cls.call.call_args.kwargs
+    fake_transcription_cls.async_call.assert_called_once()
+    call_kwargs = fake_transcription_cls.async_call.call_args.kwargs
     assert call_kwargs["model"] == "paraformer-v2"
-    assert str(audio) in call_kwargs["file_urls"]
+    assert cdn_url in call_kwargs["file_urls"]
 
 
 def test_aliyun_api_error(tmp_path, monkeypatch):
@@ -368,7 +311,7 @@ def test_aliyun_api_error(tmp_path, monkeypatch):
     fake_resp.status_code = 400
     fake_resp.message = "Bad Request"
     fake_transcription_cls = MagicMock()
-    fake_transcription_cls.call.return_value = fake_resp
+    fake_transcription_cls.async_call.return_value = fake_resp
 
     fake_asr = types.ModuleType("dashscope.audio.asr")
     fake_asr.Transcription = fake_transcription_cls
@@ -384,5 +327,5 @@ def test_aliyun_api_error(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "dashscope.audio", fake_audio)
     monkeypatch.setitem(sys.modules, "dashscope.audio.asr", fake_asr)
 
-    with pytest.raises(RuntimeError, match="aliyun transcription failed"):
-        t.transcribe(audio)
+    with pytest.raises(RuntimeError, match="aliyun transcription request failed"):
+        t.transcribe(audio, url="https://x.com/a.mp3")

@@ -134,6 +134,14 @@ def install(cfg: Config, choice: str | None = None) -> int:
 
     if all_ok:
         print("安装完成！")
+        if "api" in extras or choice == "api":
+            print("下一步：")
+            print("  1. 编辑 ~/Podcasts/config.yaml")
+            print("  2. OpenAI 转写：default_backend: openai-api，并填写 api_keys.openai")
+            print("  3. 阿里云转写：default_backend: aliyun，并填写 api_keys.aliyun")
+            print("     (aliyun 需要播客音频有公网 enclosure URL，无时请用本地 backend)")
+        if any(e in extras for e in ["mlx", "faster"]):
+            print("  首次转写时模型会自动下载（~500MB），请确保网络畅通。")
         return 0
     print("安装完成，但部分 smoke test 失败。")
     return 1
