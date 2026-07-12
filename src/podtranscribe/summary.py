@@ -1,6 +1,7 @@
 # src/podtranscribe/summary.py
 from pathlib import Path
 from importlib.resources import files
+import html
 import re
 import yaml
 from .transcribers.base import Transcript
@@ -80,6 +81,17 @@ def _split_by_sentences(text: str, max_chars: int) -> list[str]:
     return chunks
 
 
+def _clean_auxiliary_text(text: str, max_chars: int = 3000) -> str:
+    """Clean auxiliary HTML text while preserving paragraph boundaries."""
+    text = html.unescape(text or "")
+    text = re.sub(r"(?i)<\s*(br|/p|/div|/li|/h[1-6])\s*/?>", "\n", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n[ \t]+", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()[:max_chars]
+
+
 def _build_header(template: str, cat: dict, meta_block: str, shownotes_block: str = "") -> str:
     """Common prompt header used by both single-file and per-chunk outputs."""
     return (
@@ -119,9 +131,15 @@ def prepare_summary(
         )
         sn = emeta.get("shownotes", "")
         if sn:
-            sn_text = re.sub(r"<[^>]+>", "", sn).strip()
+            sn_text = _clean_auxiliary_text(sn)
             if sn_text:
-                shownotes_block = f"【节目 Shownotes】\n{sn_text[:3000]}\n\n"
+                shownotes_block = (
+                    "【节目 Shownotes（辅助参考，不可照抄）】\n"
+                    "用途：仅用于理解作者/博主意图、节目结构和重点顺序，并交叉验证总结是否偏离原表达。\n"
+                    "约束：总结必须以逐字稿为主；不要把 Shownotes 当作正文来源直接复述；"
+                    "若 Shownotes 与逐字稿不一致，以逐字稿为准，并可在总结中标注差异。\n"
+                    f"{sn_text}\n\n"
+                )
     except FileNotFoundError:
         pass  # 无 episode.json（如直接单测），跳过
 

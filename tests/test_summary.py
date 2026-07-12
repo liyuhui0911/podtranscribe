@@ -166,7 +166,7 @@ def test_prepare_summary_includes_episode_metadata(tmp_path):
 
 
 def test_prepare_summary_includes_shownotes(tmp_path):
-    """prepare_summary injects shownotes (HTML stripped) into the prompt."""
+    """prepare_summary injects shownotes as auxiliary context, not source text."""
     from podtranscribe import utils
     utils.write_episode_meta(tmp_path, {
         "manifest_key": "rss:f:g",
@@ -178,8 +178,11 @@ def test_prepare_summary_includes_shownotes(tmp_path):
     t = Transcript(text="聊投资基金和复利", segments=[])
     out, category = prepare_summary(tmp_path, t)
     content = out.read_text(encoding="utf-8")
-    assert "【节目 Shownotes】" in content
+    assert "【节目 Shownotes（辅助参考，不可照抄）】" in content
+    assert "总结必须以逐字稿为主" in content
+    assert "交叉验证总结是否偏离原表达" in content
     assert "本期聊复利和资产配置。" in content
+    assert "嘉宾分享了投资经验。" in content
     # HTML tags should be stripped
     assert "<p>" not in content
 
@@ -196,7 +199,7 @@ def test_prepare_summary_no_shownotes_still_works(tmp_path):
     t = Transcript(text="聊投资基金和复利", segments=[])
     out, category = prepare_summary(tmp_path, t)
     content = out.read_text(encoding="utf-8")
-    assert "【节目 Shownotes】" not in content
+    assert "【节目 Shownotes（辅助参考，不可照抄）】" not in content
 
 
 # ---- Part A: chunk_transcript ----
