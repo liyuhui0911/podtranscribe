@@ -23,15 +23,15 @@ class AliyunTranscriber(Transcriber):
         key = self.cfg.api_keys.get("aliyun", "") if self.cfg else ""
         if not key:
             raise ValueError("aliyun 需 api_keys.aliyun（DashScope API key）")
-        import dashscope
-        from dashscope.audio.asr import Transcription
-        dashscope.api_key = key
         file_urls = [url]
         if not (url and (url.startswith("http://") or url.startswith("https://"))):
             raise ValueError(
                 "aliyun 需要公网 HTTPS 音频 URL。当前 CLI 使用 enclosure URL（播客原始音频下载链接），"
                 "若播客无公开 enclosure URL 请用本地 backend（faster-whisper/mlx-whisper）"
             )
+        import dashscope
+        from dashscope.audio.asr import Transcription
+        dashscope.api_key = key
         # Submit async task
         result = Transcription.async_call(model=self.model, file_urls=file_urls)
         if result.status_code != 200:
