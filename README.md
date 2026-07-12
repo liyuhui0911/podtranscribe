@@ -2,79 +2,82 @@
 
 播客转写 + 总结工具。给一个播客链接（RSS / Apple Podcasts / 小宇宙 xiaoyuzhoufm.com），自动下载音频 → 生成逐字稿 → 按类别模板总结。支持订阅播客定时自动处理。
 
-## 快速开始
+## 安装
 
-### 1. 克隆仓库
+### 方式 A：作为 Claude Code Skill 安装（推荐）
+
+```bash
+# 1. 克隆到 skills 目录
+git clone https://github.com/liyuhui0911/podtranscribe.git ~/.claude/skills/podtranscribe
+
+# 2. 安装依赖（venv 放 iCloud 外！）
+cd ~/.claude/skills/podtranscribe
+python3 -m venv ~/.cache/podtranscribe/venv
+~/.cache/podtranscribe/venv/bin/pip install -e ".[mlx]"     # macOS Apple Silicon
+# 或 .[faster]（Linux）
+
+# 3. 配置
+mkdir -p ~/Podcasts
+cp config/config.example.yaml ~/Podcasts/config.yaml
+# 编辑 ~/Podcasts/config.yaml，按需改 backend / api_keys
+
+# 4. 验证
+~/.cache/podtranscribe/venv/bin/podtranscribe --help
+```
+
+装好后，在 Claude Code 里直接说：
+> "帮我把这个播客转成逐字稿并总结：https://www.xiaoyuzhoufm.com/episode/xxx"
+
+Claude 会自动发现 skill，按 SKILL.md 执行下载 → 转写 → 总结。
+
+### 方式 B：作为 Codex Skill 安装
 
 ```bash
 git clone https://github.com/liyuhui0911/podtranscribe.git
 cd podtranscribe
-```
-
-### 2. 创建虚拟环境
-
-```bash
 python3 -m venv ~/.cache/podtranscribe/venv
-source ~/.cache/podtranscribe/venv/bin/activate
-```
-
-> **⚠️ macOS 注意**：如果项目在 `~/Documents`（iCloud 同步目录），venv 必须放 iCloud 外（如上面的 `~/.cache/podtranscribe/venv`），否则 iCloud 会弄坏安装。
-
-### 3. 安装
-
-**macOS（Apple Silicon）：**
-```bash
-pip install -e ".[mlx]"
-```
-
-**Linux：**
-```bash
-pip install -e ".[faster]"
-```
-
-**只用 API（不装本地引擎）：**
-```bash
-pip install -e ".[api]"
-```
-
-**全部安装（macOS 开发）：**
-```bash
-pip install -e ".[mlx,api,dev]"
-```
-
-或用内置安装器（自动建 venv + 按需装引擎 + smoke test）：
-```bash
-podtranscribe install --local    # 本地引擎（macOS=mlx-whisper, Linux=faster-whisper）
-podtranscribe install --api      # API 后端（openai + dashscope）
-podtranscribe install --both     # 全部
-```
-
-### 4. 配置
-
-```bash
+~/.cache/podtranscribe/venv/bin/pip install -e ".[faster]"
+mkdir -p ~/Podcasts
 cp config/config.example.yaml ~/Podcasts/config.yaml
 ```
+
+Codex 读 `AGENTS.md` 了解如何执行。
+
+### 方式 C：命令行直接使用
+
+```bash
+git clone https://github.com/liyuhui0911/podtranscribe.git
+cd podtranscribe
+python3 -m venv ~/.cache/podtranscribe/venv
+source ~/.cache/podtranscribe/venv/bin/activate
+
+pip install -e ".[mlx]"          # macOS Apple Silicon
+# 或 .[faster]（Linux） / .[api]（只用 API）
+
+mkdir -p ~/Podcasts
+cp config/config.example.yaml ~/Podcasts/config.yaml
+
+podtranscribe process "https://www.xiaoyuzhoufm.com/episode/xxx" --config ~/Podcasts/config.yaml
+```
+
+> ⚠️ macOS 注意：venv 必须放 iCloud 外（如 `~/.cache/podtranscribe/venv`），否则 iCloud 会弄坏安装。
+
+### 方式 D：其它 Agent 平台（Coze / Dify / 扣子等）
+
+克隆仓库后，把 `platform/generic-system-prompt.md` 的内容作为系统提示粘贴到平台配置中。
+
+## 配置说明
 
 编辑 `~/Podcasts/config.yaml`：
 
 ```yaml
 data_dir: ~/Podcasts                       # 输出存放目录
 default_backend: faster-whisper             # faster-whisper / mlx-whisper / openai-api / aliyun
-whisper_model_size: small                  # tiny/base/small/medium/large-v3（越大越准越慢）
+whisper_model_size: small                  # tiny/base/small/medium/large-v3
 runner: interactive-agent                   # interactive-agent / openai-api / custom-command / claude-cli
 api_keys:
   openai: ""                               # OpenAI API key（用 openai-api 时填）
-  aliyun: ""                               # 阿里云 DashScope API key（用 aliyun 时填）
-```
-
-### 5. 运行
-
-```bash
-# 下载 + 转写 + 生成总结请求包（默认处理最新一集）
-podtranscribe process "https://www.xiaoyuzhoufm.com/episode/xxx" --config ~/Podcasts/config.yaml
-
-# 查看产物
-ls ~/Podcasts/
+  aliyun: ""                               # 阿里云 DashScope key（用 aliyun 时填）
 ```
 
 输出在 `~/Podcasts/<播客名>/<单集>/` 下，包含 `audio.m4a`、`transcript.md`（逐字稿）、`summary_request.md`（总结请求包）、`summary.md`（最终总结）。
