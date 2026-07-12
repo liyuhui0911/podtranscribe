@@ -24,23 +24,22 @@ from podtranscribe.transcribers import TRANSCRIBERS, get_transcriber
 
 # ---- registry ----
 
-def test_registry_has_three_backends():
+def test_registry_has_four_backends():
     names = list(TRANSCRIBERS.keys())
     assert "faster-whisper" in names
     assert "mlx-whisper" in names
     assert "openai-api" in names
-    assert "aliyun" not in names
-    assert len(names) == 3
+    assert "aliyun" in names
+    assert len(names) == 4
 
 
 def test_get_transcriber_openai_api():
     assert get_transcriber("openai-api") is OpenAITranscriber
 
 
-def test_get_transcriber_aliyun_not_registered():
-    """aliyun is experimental and not registered in TRANSCRIBERS."""
-    with pytest.raises(ValueError, match="unknown backend"):
-        get_transcriber("aliyun")
+def test_get_transcriber_aliyun():
+    """aliyun is now registered in TRANSCRIBERS."""
+    assert get_transcriber("aliyun") is AliyunTranscriber
 
 
 # ---- OpenAI backend ----
@@ -109,26 +108,15 @@ def test_aliyun_no_key_raises():
         t.transcribe(Path("dummy.wav"))
 
 
-def test_aliyun_local_file_raises(tmp_path):
-    """Local file (not URL) -> clear error: needs public URL."""
+def test_aliyun_transcribe_success(tmp_path, monkeypatch):
+    """Local file path works with dashscope Transcription.call (no URL check)."""
     cfg = Config()
     cfg.api_keys["aliyun"] = "test-key"
     t = AliyunTranscriber(cfg=cfg)
+
     audio = _make_audio(tmp_path, 1024)
-    with pytest.raises(ValueError, match="URL"):
-        t.transcribe(audio)
 
-
-def test_aliyun_url_transcribe_success(tmp_path, monkeypatch):
-    """When audio_path is an HTTPS URL, dashscope Transcription.call works."""
-    cfg = Config()
-    cfg.api_keys["aliyun"] = "test-key"
-    t = AliyunTranscriber(cfg=cfg)
-
-    # Mock the dashscope package hierarchy:
-    #   dashscope              (top-level, has api_key)
-    #   dashscope.audio        (subpackage)
-    #   dashscope.audio.asr    (module with Transcription class)
+    # Mock the dashscope package hierarchy
     fake_resp = MagicMock()
     fake_resp.status_code = 200
     fake_resp.output = {
@@ -154,16 +142,45 @@ def test_aliyun_url_transcribe_success(tmp_path, monkeypatch):
     # Mock requests.get for fetching the transcription_url
     fake_http_resp = MagicMock()
     fake_http_resp.text = "ALIYUN TRANSCRIBED TEXT"
-    monkeypatch.setattr(
-        "podtranscribe.transcribers.aliyun_paraformer.requests.get",
-        MagicMock(return_value=fake_http_resp),
-    )
+    import requests as real_requests
+    monkeypatch.setattr(real_requests, "get", MagicMock(return_value=fake_http_resp))
 
-    url_path = "https://example.com/audio.mp3"
-    result = t.transcribe(url_path)
+    result = t.transcribe(audio)
     assert isinstance(result, Transcript)
     assert result.text == "ALIYUN TRANSCRIBED TEXT"
     fake_transcription_cls.call.assert_called_once()
     call_kwargs = fake_transcription_cls.call.call_args.kwargs
     assert call_kwargs["model"] == "paraformer-v2"
-    assert "https://example.com/audio.mp3" in call_kwargs["file_urls"]
+    assert str(audio) in call_kwargs["file_urls"]
+
+
+def test_aliyun_api_error(tmp_path, monkeypatch):
+    """Non-200 status from dashscope -> RuntimeError."""
+    cfg = Config()
+    cfg.api_keys["aliyun"] = "test-key"
+    t = AliyunTranscriber(cfg=cfg)
+
+    audio = _make_audio(tmp_path, 1024)
+
+    fake_resp = MagicMock()
+    fake_resp.status_code = 400
+    fake_resp.message = "Bad Request"
+    fake_transcription_cls = MagicMock()
+    fake_transcription_cls.call.return_value = fake_resp
+
+    fake_asr = types.ModuleType("dashscope.audio.asr")
+    fake_asr.Transcription = fake_transcription_cls
+
+    fake_audio = types.ModuleType("dashscope.audio")
+    fake_audio.asr = fake_asr
+
+    fake_dashscope = types.ModuleType("dashscope")
+    fake_dashscope.api_key = ""
+    fake_dashscope.audio = fake_audio
+
+    monkeypatch.setitem(sys.modules, "dashscope", fake_dashscope)
+    monkeypatch.setitem(sys.modules, "dashscope.audio", fake_audio)
+    monkeypatch.setitem(sys.modules, "dashscope.audio.asr", fake_asr)
+
+    with pytest.raises(RuntimeError, match="aliyun transcription failed"):
+        t.transcribe(audio)

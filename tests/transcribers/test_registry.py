@@ -5,17 +5,17 @@ from podtranscribe.transcribers import get_transcriber, TRANSCRIBERS
 from podtranscribe.transcribers.base import Transcriber
 
 
-def test_registry_has_three_backends():
+def test_registry_has_four_backends():
     names = list(TRANSCRIBERS.keys())
     assert "faster-whisper" in names
     assert "mlx-whisper" in names
     assert "openai-api" in names
-    assert "aliyun" not in names
-    assert len(names) == 3
+    assert "aliyun" in names
+    assert len(names) == 4
 
 
 def test_get_transcriber_returns_transcriber_subclass():
-    for name in ("faster-whisper", "mlx-whisper"):
+    for name in ("faster-whisper", "mlx-whisper", "openai-api", "aliyun"):
         cls = get_transcriber(name)
         assert issubclass(cls, Transcriber)
 

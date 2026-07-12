@@ -134,7 +134,7 @@ whisper_model_size: small             # tiny/base/small/medium/large-v3（越大
 runner: interactive-agent               # 或 openai-api / custom-command / claude-cli
 api_keys:
   openai: ""                           # OpenAI API key（用 openai-api backend/runner 时填）
-  aliyun: ""                           # 阿里云 key（实验性）
+  aliyun: ""                           # 阿里云 DashScope API key（Paraformer 语音识别）
 runners:                               # runner 子配置
   openai-api:
     model: gpt-4o-mini
@@ -192,7 +192,7 @@ podtranscribe uninstall-scheduler
 | faster-whisper | Linux/通用 | `.[faster]` | - |
 | mlx-whisper | macOS (Apple Silicon) | `.[mlx]` | - |
 | openai-api | OpenAI Whisper API | `.[api]` | 25MB 文件限制 |
-| aliyun | 阿里云 Paraformer | `.[api]` | 实验性，当前 CLI 不支持本地文件（需公开 HTTPS URL） |
+| aliyun | 阿里云 Paraformer（DashScope API，中文最佳） | `.[api]` | - |
 
 ## 总结 Runner
 
