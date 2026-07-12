@@ -7,6 +7,7 @@
       <guid>ep-001</guid>
       <title>第1期：钱</title>
       <pubDate>Mon, 01 Jan 2026 00:00:00 GMT</pubDate>
+      <description>本期聊钱的本质和复利的力量。</description>
       <enclosure url="https://example.com/ep1.mp3" length="1000" type="audio/mpeg"/>
     </item>
   </channel>

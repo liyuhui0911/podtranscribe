@@ -12,6 +12,7 @@ class Episode:
     published_at: str
     podcast_id: str
     podcast_title: str
+    shownotes: str = ""
 
 
 class SourceAdapter(ABC):

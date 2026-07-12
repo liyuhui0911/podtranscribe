@@ -76,6 +76,7 @@ def _download_one(args, cfg: Config, src, meta, ep):
         "podcast": {"platform": src.platform, "title": ep.podcast_title},
         "episode": {"guid": ep.guid, "title": ep.title, "enclosure_url": ep.enclosure_url},
         "audio": audio.name,
+        "shownotes": ep.shownotes[:5000],
     })
     print(f"downloaded: {audio}")
     return 0, d, key

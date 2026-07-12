@@ -29,6 +29,8 @@ EPISODE_NEXT_DATA = {
                 "enclosure": {"url": "https://media.xyzcdn.net/test/ep1.m4a"},
                 "pubDate": "2026-07-10T10:00:00Z",
                 "duration": 1800,
+                "shownotes": "<p>本期讨论测试方法论。</p>",
+                "description": "纯文本摘要",
                 "podcast": {"title": "测试播客", "pid": "abc123"},
             }
         }
@@ -144,6 +146,15 @@ def test_episode_url_fetch_podcast_meta():
     assert meta["title"] == "测试播客"
     assert meta["pid"] == "abc123"
     assert meta["feed_url"] == EPISODE_URL
+
+
+def test_episode_url_extracts_shownotes():
+    """Episode.shownotes is populated from raw shownotes (falls back to description)."""
+    resp = _mock_page_response(EPISODE_NEXT_DATA)
+    with patch("podtranscribe.sources.xiaoyuzhou.requests.get", return_value=resp):
+        src = XiaoyuzhouSource(EPISODE_URL)
+        eps = src.list_episodes()
+    assert eps[0].shownotes == "<p>本期讨论测试方法论。</p>"
 
 
 # ---- podcast URL: multiple episodes ----

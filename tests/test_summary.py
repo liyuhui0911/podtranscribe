@@ -165,6 +165,40 @@ def test_prepare_summary_includes_episode_metadata(tmp_path):
     assert "第1期" in content  # 单集标题
 
 
+def test_prepare_summary_includes_shownotes(tmp_path):
+    """prepare_summary injects shownotes (HTML stripped) into the prompt."""
+    from podtranscribe import utils
+    utils.write_episode_meta(tmp_path, {
+        "manifest_key": "rss:f:g",
+        "podcast": {"platform": "rss", "title": "大方谈钱"},
+        "episode": {"guid": "g", "title": "第1期", "enclosure_url": "http://x", "published_at": "Mon, 01 Jan 2026 00:00:00 GMT"},
+        "audio": "audio.mp3",
+        "shownotes": "<p>本期聊复利和资产配置。</p><p>嘉宾分享了投资经验。</p>",
+    })
+    t = Transcript(text="聊投资基金和复利", segments=[])
+    out, category = prepare_summary(tmp_path, t)
+    content = out.read_text(encoding="utf-8")
+    assert "【节目 Shownotes】" in content
+    assert "本期聊复利和资产配置。" in content
+    # HTML tags should be stripped
+    assert "<p>" not in content
+
+
+def test_prepare_summary_no_shownotes_still_works(tmp_path):
+    """No shownotes in episode.json -> no Shownotes block, no error."""
+    from podtranscribe import utils
+    utils.write_episode_meta(tmp_path, {
+        "manifest_key": "rss:f:g",
+        "podcast": {"platform": "rss", "title": "大方谈钱"},
+        "episode": {"guid": "g", "title": "第1期", "enclosure_url": "http://x"},
+        "audio": "audio.mp3",
+    })
+    t = Transcript(text="聊投资基金和复利", segments=[])
+    out, category = prepare_summary(tmp_path, t)
+    content = out.read_text(encoding="utf-8")
+    assert "【节目 Shownotes】" not in content
+
+
 # ---- Part A: chunk_transcript ----
 
 def test_chunk_short_transcript_returns_single_chunk():

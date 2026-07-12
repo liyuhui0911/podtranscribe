@@ -47,6 +47,7 @@ class RSSSource(SourceAdapter):
                 published_at=e.get("published", ""),
                 podcast_id=self.feed_url,
                 podcast_title=title,
+                shownotes=e.get("summary", "") or (e.get("content", [{}])[0].get("value", "") if e.get("content") else ""),
             ))
         return eps
 

@@ -15,6 +15,13 @@ def test_list_episodes_parses_feed():
     assert eps[0].enclosure_url == "https://example.com/ep1.mp3"
     assert eps[0].podcast_title == "大方谈钱"
 
+
+def test_list_episodes_extracts_shownotes():
+    """Episode.shownotes is populated from the feed entry's summary/description."""
+    src = RSSSource(str(FIXTURE))
+    eps = src.list_episodes()
+    assert eps[0].shownotes == "本期聊钱的本质和复利的力量。"
+
 def test_list_episodes_sorted_newest_first():
     src = RSSSource(str(MULTI_FIXTURE))
     eps = src.list_episodes()

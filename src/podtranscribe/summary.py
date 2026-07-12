@@ -80,11 +80,12 @@ def _split_by_sentences(text: str, max_chars: int) -> list[str]:
     return chunks
 
 
-def _build_header(template: str, cat: dict, meta_block: str) -> str:
+def _build_header(template: str, cat: dict, meta_block: str, shownotes_block: str = "") -> str:
     """Common prompt header used by both single-file and per-chunk outputs."""
     return (
         f"{template}\n\n"
         f"{meta_block}"
+        f"{shownotes_block}"
         f"【字数要求】{cat['word_range']}\n"
         f"【类别】{cat['display_name']}\n\n"
     )
@@ -106,6 +107,7 @@ def prepare_summary(
     template = (_TEMPLATES / cat["template_file"]).read_text(encoding="utf-8")
     # 读 episode.json（可选），把单集元信息写进 prompt，提升总结质量
     meta_block = ""
+    shownotes_block = ""
     try:
         emeta = utils.read_episode_meta(episode_dir)
         pod = emeta.get("podcast", {})
@@ -115,6 +117,11 @@ def prepare_summary(
             f"【单集】{ep.get('title', '')}\n"
             f"【发布日期】{ep.get('published_at', '')}\n\n"
         )
+        sn = emeta.get("shownotes", "")
+        if sn:
+            sn_text = re.sub(r"<[^>]+>", "", sn).strip()
+            if sn_text:
+                shownotes_block = f"【节目 Shownotes】\n{sn_text[:3000]}\n\n"
     except FileNotFoundError:
         pass  # 无 episode.json（如直接单测），跳过
 
@@ -131,7 +138,7 @@ def prepare_summary(
     if len(transcript.text) > max_chars:
         out_dir = Path(episode_dir) / "summary_request"
         out_dir.mkdir(parents=True, exist_ok=True)
-        header = _build_header(template, cat, meta_block)
+        header = _build_header(template, cat, meta_block, shownotes_block)
         # Aggregate (reduce) prompt
         aggregate_prompt = (
             f"{header}"
@@ -152,7 +159,7 @@ def prepare_summary(
 
     # ---- Short transcript: single summary_request.md (unchanged behaviour) ----
     prompt = (
-        f"{_build_header(template, cat, meta_block)}"
+        f"{_build_header(template, cat, meta_block, shownotes_block)}"
         f"【逐字稿】\n{transcript.text}\n"
     )
     out = Path(episode_dir) / "summary_request.md"

@@ -35,6 +35,7 @@ def _parse_episode(raw: dict, podcast_title: str, podcast_id: str) -> Episode:
         published_at=raw.get("pubDate", ""),
         podcast_id=podcast_id,
         podcast_title=podcast_title,
+        shownotes=raw.get("shownotes", "") or raw.get("description", ""),
     )
 
 
