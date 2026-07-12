@@ -23,8 +23,6 @@ podtranscribe/                        <- 仓库根 = skill 根
 ├── SKILL.md                          <- agent 入口（薄，agent 只读这个）
 ├── README.md                         <- 本文件（面向人类）
 ├── LICENSE                           <- MIT
-├── CLAUDE.md                         <- Claude Code 侧指引
-├── AGENTS.md                         <- Codex 侧指引
 ├── pyproject.toml                    <- Python 包定义 + extras
 ├── .gitignore
 ├── agents/
@@ -52,7 +50,7 @@ podtranscribe/                        <- 仓库根 = skill 根
 │   └── templates/                    <- 总结模板（可编辑，随包打包）
 │       ├── _meta.yaml               <- 11 类定义
 │       └── *.md                      <- 各类模板
-├── tests/                            <- 195 个单测 + 3 个集成测试
+├── tests/                            <- 单元测试 + 集成测试
 └── docs/superpowers/                 <- 设计文档 + 实现计划 + spike 记录
 ```
 
@@ -129,8 +127,9 @@ vim ~/Podcasts/config.yaml
 
 ```yaml
 data_dir: ~/Podcasts                   # 输出存放目录（可改）
-default_backend: faster-whisper         # 或 mlx-whisper（macOS）/ openai-api
+default_backend: faster-whisper         # faster-whisper / mlx-whisper / openai-api / aliyun
 whisper_model_size: small             # tiny/base/small/medium/large-v3（越大越准越慢）
+transcriber_model: ""                  # 空=用 backend 默认；aliyun 可设 paraformer-v2
 runner: interactive-agent               # 或 openai-api / custom-command / claude-cli
 api_keys:
   openai: ""                           # OpenAI API key（用 openai-api backend/runner 时填）
@@ -194,6 +193,8 @@ podtranscribe uninstall-scheduler
 | openai-api | OpenAI Whisper API | `.[api]` | 25MB 文件限制 |
 | aliyun | 阿里云 Paraformer（DashScope API，中文最佳） | `.[api]` | 公网 URL 或 enclosure URL |
 
+`aliyun` backend 使用播客原始音频的公网 enclosure URL；如果单集没有可访问的 HTTP/HTTPS 音频 URL，请改用本地 backend（`faster-whisper` / `mlx-whisper`）。
+
 ## 总结 Runner
 
 | runner | 说明 | 配置 |
@@ -216,7 +217,7 @@ podtranscribe uninstall-scheduler
 ## 测试
 
 ```bash
-pytest -v                       # 单测（无网络，195 passed + 3 skipped）
+pytest -v                       # 单测（无网络）
 RUN_INTEGRATION=1 pytest -v     # 含真实 RSS + 小宇宙集成测试
 ```
 
