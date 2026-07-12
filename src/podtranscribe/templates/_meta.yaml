@@ -7,7 +7,7 @@ categories:
     classifier_hint: [投资, 理财, 基金, 股票, 收益, 风险, 资产, 复利]
   - slug: novel
     display_name: 小说
-    word_range: 500-800
+    word_range: 600-900
     template_file: novel.md
     classifier_hint: [小说, 主角, 章节, 故事, 叙述, 人物]
   - slug: business-management
