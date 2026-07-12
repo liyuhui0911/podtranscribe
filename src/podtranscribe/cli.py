@@ -342,9 +342,12 @@ def build_parser() -> argparse.ArgumentParser:
     uisch = sub.add_parser("uninstall-scheduler", parents=[parent]); uisch.set_defaults(func=cmd_uninstall_scheduler)
     inst = sub.add_parser("install", parents=[parent])
     inst_grp = inst.add_mutually_exclusive_group()
-    inst_grp.add_argument("--local", action="store_const", dest="install_choice", const="local")
-    inst_grp.add_argument("--api", action="store_const", dest="install_choice", const="api")
-    inst_grp.add_argument("--both", action="store_const", dest="install_choice", const="both")
+    inst_grp.add_argument("--local", action="store_const", dest="install_choice", const="local",
+                         help="本地引擎（macOS->mlx-whisper, Linux->faster-whisper）")
+    inst_grp.add_argument("--api", action="store_const", dest="install_choice", const="api",
+                         help="API 后端（openai + dashscope，需配 api_keys）")
+    inst_grp.add_argument("--both", action="store_const", dest="install_choice", const="both",
+                         help="本地 + API 全部安装")
     inst.set_defaults(func=cmd_install)
     return p
 
