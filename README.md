@@ -13,14 +13,38 @@ git clone https://github.com/liyuhui0911/podtranscribe.git ~/.claude/skills/podt
 # 2. 安装依赖（venv 放 iCloud 外！）
 cd ~/.claude/skills/podtranscribe
 python3 -m venv ~/.cache/podtranscribe/venv
-~/.cache/podtranscribe/venv/bin/pip install -e ".[mlx]"     # macOS Apple Silicon
-# 或 .[faster]（Linux）
+
+# 选一种（或多种）转写引擎：
+~/.cache/podtranscribe/venv/bin/pip install -e ".[mlx]"      # macOS Apple Silicon（本地，免费，推荐）
+~/.cache/podtranscribe/venv/bin/pip install -e ".[faster]"  # Linux（本地，免费）
+~/.cache/podtranscribe/venv/bin/pip install -e ".[api]"       # OpenAI + 阿里云 API（付费，需 key）
+~/.cache/podtranscribe/venv/bin/pip install -e ".[mlx,api]"  # 本地 + API 全装（macOS）
 
 # 3. 配置
 mkdir -p ~/Podcasts
 cp config/config.example.yaml ~/Podcasts/config.yaml
-# 编辑 ~/Podcasts/config.yaml，按需改 backend / api_keys
+```
 
+编辑 `~/Podcasts/config.yaml`：
+
+```yaml
+# 本地转写（免费，无需 key）
+default_backend: mlx-whisper          # macOS
+# default_backend: faster-whisper    # Linux
+
+# 或 API 转写（付费，需填 key）
+# default_backend: openai-api        # OpenAI Whisper API
+# default_backend: aliyun            # 阿里云 Paraformer（中文最佳）
+api_keys:
+  openai: "sk-xxx"                   # OpenAI API key
+  aliyun: "sk-xxx"                   # 阿里云 DashScope API key
+
+# 总结 runner（可选，不配则由 agent 手动写总结）
+# runner: openai-api                 # 自动出总结（需 openai key）
+# runner: interactive-agent           # 默认，agent 手动写
+```
+
+```bash
 # 4. 验证
 ~/.cache/podtranscribe/venv/bin/podtranscribe --help
 ```
